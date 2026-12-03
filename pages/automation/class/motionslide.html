@@ -1417,12 +1417,13 @@
       max-width: 100%;
     }
 
-    /* 코드 칸(오른쪽 창의 코드 삽입·코드 고치기): 줄을 접지 않고 가로로 넘긴다 */
+    /* 코드 칸: 입력된 줄바꿈은 유지하고 창 폭에 맞춰 긴 줄을 접는다 */
     #code-input {
       font-size: 13px;
       line-height: 1.5;
       tab-size: 2;
-      white-space: pre;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
       overflow: auto;
     }
 
@@ -6524,7 +6525,7 @@
           },
           motion: {
             name: '모션그래픽', particle: '을', title: '모션그래픽 고치기', icon: 'bi-bezier2',
-            help: '부분 수정은 바꿀 부분을 요청하세요. 완전히 다른 그림으로 바꾸려면 기존 그림을 유지하지 말고 새로 그려 달라고 요청하면 됩니다. 움직임(속도·순서)을 바꾸려면 AI 창의 [수정]을 쓰세요.',
+            help: '부분 수정은 바꿀 부분을 요청하세요. 완전히 다른 그림으로 바꾸려면 기존 그림을 유지하지 말고 새로 그려 달라고 요청하면 됩니다. 움직임(속도·순서)을 바꾸려면 AI 창의 [수정]을 쓰세요. 이미지를 복사해 요청창에 붙여넣으면 참고 자료로 첨부됩니다.',
             placeholder: '예) 각 B를 90°로 바꾸고 직각 표시를 넣어 줘. 그래프 x 범위를 −3~3으로, 꼭짓점 좌표도 적어 줘'
           }
         },
@@ -6783,6 +6784,12 @@
           $('app-file').addEventListener('change', event => {
             AiPanel.addFiles(event.target.files, AppEditor.files, AppEditor.drawFiles);
             event.target.value = '';
+          });
+          $('app-request').addEventListener('paste', event => {
+            const files = AiPanel.clipboardFiles(event.clipboardData);
+            if (!files.length) return;
+            event.preventDefault();
+            AiPanel.addFiles(files, AppEditor.files, AppEditor.drawFiles);
           });
           $('app-request').addEventListener('keydown', event => {
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) { event.preventDefault(); AppEditor.send(); }
@@ -11966,6 +11973,15 @@
 
         /* --- 참고 자료 첨부 --- */
         // target: 담을 목록(기본은 AI 창), draw: 담은 뒤 다시 그리기. 개체 고치기 창도 같은 규칙으로 쓴다.
+        clipboardFiles(clipboardData) {
+          const files = Array.from(clipboardData && clipboardData.files || []);
+          if (files.length) return files;
+          return Array.from(clipboardData && clipboardData.items || [])
+            .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+            .map(item => item.getAsFile())
+            .filter(Boolean);
+        },
+
         addFiles(list, target, draw) {
           const files = target || AiPanel.files;
           const MB = 1024 * 1024;
@@ -12958,7 +12974,7 @@
             AiPanel.addFiles(event.dataTransfer.files);
           });
           $('ai-prompt').addEventListener('paste', event => {
-            const files = Array.from(event.clipboardData.files || []);
+            const files = AiPanel.clipboardFiles(event.clipboardData);
             if (!files.length) return;
             event.preventDefault();
             AiPanel.addFiles(files);
