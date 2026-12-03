@@ -2986,7 +2986,15 @@
 
         // 엑셀(.xlsx) 직접 다운로드
         $('btnDownloadXlsx').addEventListener('click', () => {
-            if (!currentTvGroups.length) return customAlert("알림", "다운로드할 데이터가 없습니다.");
+            const from = $('tvFilterDateFrom').value;
+            const to = $('tvFilterDateTo').value;
+            const prefix = $('tvFilterStudentId').value.trim();
+            const rawReviews = allReviews
+                .filter(r => !from || r.date >= from)
+                .filter(r => !to || r.date <= to)
+                .filter(r => !prefix || r.studentId.startsWith(prefix))
+                .sort((a, b) => a.date.localeCompare(b.date) || a.studentId.localeCompare(b.studentId));
+            if (!currentTvGroups.length && !rawReviews.length) return customAlert("알림", "다운로드할 데이터가 없습니다.");
 
             const summaryRows = currentTvGroups.map(g => [
                 g.sid,
@@ -2994,12 +3002,16 @@
                 g.items.length
             ]);
 
-            const detailRows = [];
-            currentTvGroups.forEach(g => {
-                g.items.forEach(r => {
-                    const timeStr = formatDateTime(r.updatedAt || r.createdAt);
-                    detailRows.push([g.sid, timeStr || r.date, r.activity, r.teacherView.replace(/\s+/g, ' ').trim()]);
-                });
+            const originalRows = rawReviews.map(r => {
+                const submittedAt = formatDateTime(r.updatedAt || r.createdAt);
+                const activity = r.activity || activityList.find(item => item.date === r.date)?.activity || '';
+                return [
+                    r.studentId,
+                    submittedAt || r.date,
+                    activity,
+                    r.content || '',
+                    String(r.teacherView || '').replace(/\s+/g, ' ').trim()
+                ];
             });
 
             const sheets = [
@@ -3009,9 +3021,15 @@
                     rows: summaryRows
                 },
                 {
-                    name: '활동별 상세',
-                    columns: [{ header: '학번', width: 12 }, { header: '제출일시', width: 18 }, { header: '창체활동명', width: 25 }, { header: '교사 시점 글', width: 80 }],
-                    rows: detailRows
+                    name: '원본데이터',
+                    columns: [
+                        { header: '학번', width: 12 },
+                        { header: '제출일시', width: 18 },
+                        { header: '창체활동명', width: 25 },
+                        { header: '소감문', width: 80 },
+                        { header: '교사 시점 글', width: 80 }
+                    ],
+                    rows: originalRows
                 }
             ];
 
@@ -3020,7 +3038,10 @@
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `소감문_교사시점_관찰기록_${currentRoomCode}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+            const filenameMemo = (String(roomData?.memo || '').trim() || '메모 없음')
+                .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_')
+                .replace(/[. ]+$/, '') || '메모 없음';
+            a.download = `소감문_교사시점_관찰기록_${filenameMemo}_${new Date().toISOString().slice(0, 10)}.xlsx`;
             document.body.appendChild(a);
             a.click();
             a.remove();
