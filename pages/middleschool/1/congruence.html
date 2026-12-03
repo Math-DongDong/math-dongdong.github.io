@@ -309,7 +309,6 @@
           <h2 class="fw-bold text-danger mb-2">게임 종료!</h2>
           <div class="bg-light rounded-4 p-3 mb-4">
             <p class="fs-5 mb-1">최종 점수: <span id="final-score" class="fw-bold text-primary fs-3">0</span>점</p>
-            <p class="fs-6 mb-1">정답률: <span id="final-accuracy" class="fw-bold text-info">0%</span></p>
             <p class="small text-muted mb-0" id="final-detail"></p>
           </div>
           <div id="save-status" class="text-success fw-bold small mb-3"></div>
@@ -347,8 +346,6 @@
             <div class="dash-stat-box h-100 d-flex flex-column justify-content-center text-center p-3">
               <div class="text-muted small fw-bold mb-2">학급 평균 점수</div>
               <div class="fs-2 fw-bold text-success" id="dashAvgScore">-</div>
-              <div class="text-muted small fw-bold mb-2 mt-4">학급 평균 명중률</div>
-              <div class="fs-3 fw-bold text-primary" id="dashAvgAcc">-</div>
             </div>
           </div>
           <div class="col-lg-5 col-md-8">
@@ -389,7 +386,7 @@
                 <th>닉네임</th>
                 <th>종합 성취수준</th>
                 <th>최고 점수</th>
-                <th>정답률</th>
+                <th>도달 라운드</th>
                 <th>SSS</th>
                 <th>SAS</th>
                 <th>ASA</th>
@@ -612,7 +609,7 @@
       customAlert("이어하기", `이전에 하던 게임을 이어서 합니다.<br>${$('level-badge').textContent} · 점수 <b>${G.score}점</b> · 하트 <b>${G.lives}개</b>`);
       return true;
     }
-    function initGame() { G = { round: 1, lives: 5, score: 0, combo: 0, solved: 0, attempts: 0, wstreak: 0, lw: 0, st: newSt(), seed: Math.floor(Math.random() * 1e6), over: false, sel: [] }; startRound(); }
+    function initGame() { G = { round: 1, lives: 5, score: 0, combo: 0, wstreak: 0, lw: 0, st: newSt(), seed: Math.floor(Math.random() * 1e6), over: false, sel: [] }; startRound(); }
     function startRound() {
       G.cards = genBoard(G.round, G.seed + G.round); G.sel = []; G.rOk = 0; G.rAtt = 0; G.phase = 'board';
       show('board-wrap', 1); msg(G.round === 1 ? '합동인 삼각형 카드 2장을 골라 합동 조건을 맞혀 보세요.' : ''); updateUI(); renderBoard();
@@ -656,8 +653,8 @@
     });
 
     const mult = () => Math.min(2, 1 + .1 * G.combo);
-    function gain(p, inc) { G.score += Math.round(p * mult()); if (inc) G.combo++; G.wstreak = 0; G.solved++; G.attempts++; G.rOk++; G.rAtt++; }
-    function wrong() { G.wstreak++; G.lives--; G.combo = 0; G.attempts++; G.rAtt++; }
+    function gain(p, inc) { G.score += Math.round(p * mult()); if (inc) G.combo++; G.wstreak = 0; G.rOk++; G.rAtt++; }
+    function wrong() { G.wstreak++; G.lives--; G.combo = 0; G.rAtt++; }
     function afterAction() {
       updateUI(); renderBoard();
       if (G.lives <= 0) { setTimeout(endGame, 600); return; }
@@ -694,7 +691,7 @@
         openConnModal(a, b, !askConn, askBonus);
         return;
       }
-      G.score += 30; G.attempts++; G.rAtt++; a.gone = b.gone = true;
+      G.score += 30; G.rAtt++; a.gone = b.gone = true;
       const aasNote = a.aas || b.aas ? ' 나머지 한 각을 구하면 한 변과 그 양 끝 각을 알 수 있어요.' : '';
       msg(`합동인 쌍은 맞았지만 합동 조건이 틀렸어요! 올바른 근거는 ${j} 합동입니다.${aasNote} (+30점)`, 'text-warning');
       afterAction();
@@ -946,8 +943,8 @@
       resume.clear();   // 끝난 판은 이어하기 대상에서 뺍니다
       bootstrap.Modal.getInstance($('compareModal'))?.hide();
       bootstrap.Modal.getInstance($('connModal'))?.hide();
-      const acc = G.attempts ? Math.round(G.solved / G.attempts * 100) : 0, S = G.st;
-      showSection('gameover-section'); $('final-score').textContent = G.score; $('final-accuracy').textContent = acc + '%';
+      const S = G.st;
+      showSection('gameover-section'); $('final-score').textContent = G.score;
       $('final-detail').textContent = `도달 라운드: Round ${G.round} · 대응 연결 한 번에 ${S.vOk}/${S.vTot}`;
       if (!currentRoomCode) {
         $('save-status').textContent = "";
@@ -959,9 +956,6 @@
         const recordData = {
           nickname: playerNickname,
           score: safeNumber(G.score),
-          accuracy: acc,
-          totalSolved: safeNumber(G.solved),
-          totalAttempts: safeNumber(G.attempts),
           round: safeNumber(G.round),
           sssOk: safeNumber(S.sssOk),
           sssTot: safeNumber(S.sssTot),
@@ -1067,12 +1061,10 @@
 
       const trs = rs.map(r => {
         const dt = r.playedAt?.toMillis ? new Date(r.playedAt.toMillis()).toLocaleString('ko-KR') : '-';
-        const a = n(r, 'totalAttempts'), v = a ? Math.round(n(r, 'totalSolved') / a * 100) : 0;
         return `<tr>
       <td>${escapeHtml(dt)}</td>
       <td class="fw-bold text-primary">${n(r, 'score')}점</td>
       <td><span class="badge bg-secondary">Round ${n(r, 'round') || n(r, 'level')}</span></td>
-      <td>${v}%</td>
       <td>${p(n(r, 'sssOk'), n(r, 'sssTot'))}</td>
       <td>${p(n(r, 'sasOk'), n(r, 'sasTot'))}</td>
       <td>${p(n(r, 'asaOk'), n(r, 'asaTot'))}</td>
@@ -1082,7 +1074,7 @@
     </tr>`;
       }).join('');
 
-      const tableBody = trs.length ? trs : '<tr><td colspan="10" class="py-3 text-muted">기록이 없습니다.</td></tr>';
+      const tableBody = trs.length ? trs : '<tr><td colspan="9" class="py-3 text-muted">기록이 없습니다.</td></tr>';
 
       $('detailBody').innerHTML = `
     <h6 class="fw-bold mb-3"><i class="bi bi-pie-chart-fill text-primary me-1"></i> 합동조건별 누적 성적</h6>
@@ -1095,7 +1087,6 @@
             <th>일시</th>
             <th>점수</th>
             <th>도달 라운드</th>
-            <th>정답률</th>
             <th>SSS</th>
             <th>SAS</th>
             <th>ASA</th>
@@ -1118,7 +1109,6 @@
       if (!currentAdminRoom) {
         $('adminTableBody').innerHTML = '<tr><td colspan="11" class="py-4 text-muted">방을 선택해주세요.</td></tr>';
         $('dashAvgScore').textContent = '-';
-        $('dashAvgAcc').textContent = '-';
         $('dashConditionStats').innerHTML = '<div class="text-muted text-center py-4 small">방을 선택하면 통계가 표시됩니다.</div>';
         $('dashBonusStats').innerHTML = '<div class="text-muted text-center py-4 small">방을 선택하면 통계가 표시됩니다.</div>';
         return;
@@ -1129,8 +1119,8 @@
 
       roomRecords.forEach(r => {
         const nick = String(r.nickname || ''); if (!nick) return;
-        const s = stats[nick] || (stats[nick] = { plays: 0, best: 0, maxRound: 0, solved: 0, attempts: 0, k: Object.fromEntries(KEYS.map(x => [x, 0])) });
-        s.plays++; s.best = Math.max(s.best, safeNumber(r.score)); s.maxRound = Math.max(s.maxRound, safeNumber(r.round || r.level)); s.solved += safeNumber(r.totalSolved); s.attempts += safeNumber(r.totalAttempts); KEYS.forEach(x => s.k[x] += safeNumber(r[x]));
+        const s = stats[nick] || (stats[nick] = { plays: 0, best: 0, maxRound: 0, k: Object.fromEntries(KEYS.map(x => [x, 0])) });
+        s.plays++; s.best = Math.max(s.best, safeNumber(r.score)); s.maxRound = Math.max(s.maxRound, safeNumber(r.round || r.level)); KEYS.forEach(x => s.k[x] += safeNumber(r[x]));
 
         okSss += safeNumber(r.sssOk); totSss += safeNumber(r.sssTot);
         okSas += safeNumber(r.sasOk); totSas += safeNumber(r.sasTot);
@@ -1199,19 +1189,15 @@
       if (!names.length && !waitingNames.length) {
         $('adminTableBody').innerHTML = '<tr><td colspan="11" class="py-4 text-muted">아직 참여한 학생이 없습니다.</td></tr>';
         $('dashAvgScore').textContent = '-';
-        $('dashAvgAcc').textContent = '-';
         return;
       }
-      let totalScore = 0, totalAcc = 0;
+      let totalScore = 0;
       names.forEach(nick => {
         const s = stats[nick];
-        const acc = pct(s.solved, s.attempts) ?? 0;
         totalScore += s.best;
-        totalAcc += acc;
       });
       const tLen = names.length;
       $('dashAvgScore').textContent = tLen ? `${Math.round(totalScore / tLen)}점` : '-';
-      $('dashAvgAcc').textContent = tLen ? `${Math.round(totalAcc / tLen)}%` : '-';
 
       // 플레이 칸: 접속중·다른화면·접속 끊김 → 끊긴 지 30분이 지나면 플레이 횟수 (refreshPlayCells가 이 칸만 갱신)
       const playCell = (nick, plays) => `<td data-play-nick="${escapeHtml(nick)}">${playStatusCell(roomPresence[nick], plays, now)}</td>`;
@@ -1221,12 +1207,12 @@
           + `<td colspan="7" class="text-muted small">아직 저장된 기록이 없습니다</td>${playCell(nick, 0)}</tr>`;
       }).join('');
       $('adminTableBody').innerHTML = names.map((nick, idx) => {
-        const s = stats[nick], k = s.k, acc = pct(s.solved, s.attempts) ?? 0, sid = sidByNick[nick] || '';
+        const s = stats[nick], k = s.k, sid = sidByNick[nick] || '';
         const v = { sss: pct(k.sssOk, k.sssTot), sas: pct(k.sasOk, k.sasTot), asa: pct(k.asaOk, k.asaTot), conn: pct(k.vOk, k.vTot) };
         const tier = getTier(s.maxRound);
-        excelData.push({ "학번": sid, "순위": idx + 1, "닉네임": nick, "종합 성취수준": tier.label, "최고 도달 라운드": s.maxRound, "최고 점수": s.best, "정답률(%)": acc, "SSS(%)": v.sss ?? '', "SAS(%)": v.sas ?? '', "ASA(%)": v.asa ?? '', "대응점 연결(%)": v.conn ?? '', "플레이 횟수": s.plays });
+        excelData.push({ "학번": sid, "순위": idx + 1, "닉네임": nick, "종합 성취수준": tier.label, "최고 도달 라운드": s.maxRound, "최고 점수": s.best, "SSS(%)": v.sss ?? '', "SAS(%)": v.sas ?? '', "ASA(%)": v.asa ?? '', "대응점 연결(%)": v.conn ?? '', "플레이 횟수": s.plays });
         const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : idx + 1;
-        return `<tr class="row-student" data-nick="${escapeHtml(nick)}" style="cursor:pointer"><td class="fw-bold">${medal}</td><td class="col-studentid fw-bold text-secondary">${sid ? escapeHtml(sid) : '-'}</td><td class="fw-bold">${escapeHtml(nick)}</td><td><span class="badge ${tier.badge} fs-6">${tier.label}</span></td><td class="fw-bold text-primary">${s.best}점</td><td>${acc}%</td>`
+        return `<tr class="row-student" data-nick="${escapeHtml(nick)}" style="cursor:pointer"><td class="fw-bold">${medal}</td><td class="col-studentid fw-bold text-secondary">${sid ? escapeHtml(sid) : '-'}</td><td class="fw-bold">${escapeHtml(nick)}</td><td><span class="badge ${tier.badge} fs-6">${tier.label}</span></td><td class="fw-bold text-primary">${s.best}점</td><td>${s.maxRound}라운드</td>`
           + [v.sss, v.sas, v.asa, v.conn].map(x => `<td>${pc(x)}</td>`).join('') + `${playCell(nick, s.plays)}</tr>`;
       }).join('') + waitingRows;
     }
@@ -1261,9 +1247,9 @@
       const sk = n => sidByNick[n] ? `0${sidByNick[n]}` : `1${n}`;
       return roomRecords.filter(r => String(r.nickname || '') !== '').sort((a, b) => { const x = sk(String(a.nickname)), y = sk(String(b.nickname)); return x !== y ? x.localeCompare(y) : (a.playedAt?.toMillis?.() || 0) - (b.playedAt?.toMillis?.() || 0); })
         .map(r => {
-          const n = String(r.nickname); seq[n] = (seq[n] || 0) + 1; const at = safeNumber(r.totalAttempts);
+          const n = String(r.nickname); seq[n] = (seq[n] || 0) + 1;
           return {
-            "학번": sidByNick[n] || '', "닉네임": n, "회차": seq[n], "일시": ft(r.playedAt), "점수": safeNumber(r.score), "도달 라운드": safeNumber(r.round || r.level), "맞힌 문제": safeNumber(r.totalSolved), "시도 수": at, "정답률(%)": at > 0 ? Math.round(safeNumber(r.totalSolved) / at * 100) : 0,
+            "학번": sidByNick[n] || '', "닉네임": n, "회차": seq[n], "일시": ft(r.playedAt), "점수": safeNumber(r.score), "도달 라운드": safeNumber(r.round || r.level),
             "SSS 맞/시도": `${safeNumber(r.sssOk)}/${safeNumber(r.sssTot)}`, "SAS 맞/시도": `${safeNumber(r.sasOk)}/${safeNumber(r.sasTot)}`, "ASA 맞/시도": `${safeNumber(r.asaOk)}/${safeNumber(r.asaTot)}`, "대응점 연결 맞/시도": `${safeNumber(r.vOk)}/${safeNumber(r.vTot)}`,
             "보너스 대응변 맞/시도": `${safeNumber(r.eSideOk)}/${safeNumber(r.eSideTot)}`, "보너스 대응각 맞/시도": `${safeNumber(r.eAngOk)}/${safeNumber(r.eAngTot)}`
           };
