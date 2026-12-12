@@ -515,12 +515,11 @@
                     </div>
                     <div class="col-md-6 d-flex align-items-end">
                         <div class="form-check mb-1">
-                            <input class="form-check-input" type="checkbox" id="maskFlatten">
-                            <label class="form-check-label fw-semibold" for="maskFlatten">원본 내용 완전 제거 <span class="text-muted fw-normal small">(페이지를 이미지로 변환)</span></label>
+                            <span class="form-check-label fw-semibold">원본 내용 완전 제거 <span class="text-muted fw-normal small">(페이지를 이미지로 변환)</span></span>
                         </div>
                     </div>
                     <div class="col-12">
-                        <div class="form-text mt-0">체크하지 않으면 가린 영역 아래의 텍스트가 복사·검색으로 노출될 수 있습니다. 민감한 정보라면 체크하세요.</div>
+                        <div class="form-text mt-0">가린 영역 아래의 원본 내용은 모두 제거되고 페이지는 이미지로 저장됩니다.</div>
                     </div>
                     </div>
 
@@ -1140,11 +1139,6 @@
 
         let maskColor = '#FFFFFF';
 
-        function hexToRgb(hex) {
-            const n = parseInt(hex.replace('#', ''), 16);
-            return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
-        }
-
         function selectMaskColor(color) {
             maskColor = color.toUpperCase();
             document.getElementById('maskColorPicker').value = maskColor;
@@ -1403,37 +1397,6 @@
             });
         }
 
-        // 화면 기준(회전 적용) 비율 좌표 → PDF 좌표(회전 전, 좌하단 원점)
-        function toPdfRect(r, box, rotation) {
-            const W = box.width, H = box.height;
-            let x, y, w, h;
-            switch (rotation) {
-                case 90: x = r.ny * W; y = r.nx * H; w = r.nh * W; h = r.nw * H; break;
-                case 180: x = (1 - r.nx - r.nw) * W; y = r.ny * H; w = r.nw * W; h = r.nh * H; break;
-                case 270: x = (1 - r.ny - r.nh) * W; y = (1 - r.nx - r.nw) * H; w = r.nh * W; h = r.nw * H; break;
-                default: x = r.nx * W; y = (1 - r.ny - r.nh) * H; w = r.nw * W; h = r.nh * H;
-            }
-            return { x: box.x + x, y: box.y + y, width: w, height: h };
-        }
-
-        // 원본 구조 유지: 지정 색상의 사각형을 페이지 위에 덧그림
-        async function buildMaskedPdfOverlay(onProgress) {
-            const doc = await PDFDocument.load(maskState.pdfBytes, { ignoreEncryption: true });
-            const pages = doc.getPages();
-
-            for (let i = 0; i < pages.length; i++) {
-                onProgress(i + 1, pages.length);
-                const page = pages[i];
-                const box = page.getCropBox();
-                const rotation = ((page.getRotation().angle % 360) + 360) % 360;
-                getRectsForPage(i).forEach(r => {
-                    const pr = toPdfRect(r, box, rotation);
-                    page.drawRectangle({ x: pr.x, y: pr.y, width: pr.width, height: pr.height, color: hexToRgb(r.color), borderWidth: 0 });
-                });
-            }
-            return doc.save();
-        }
-
         // 원본 내용 완전 제거: 모든 페이지를 이미지로 변환 후 가림 처리
         async function buildMaskedPdfFlatten(onProgress) {
             const out = await PDFDocument.create();
@@ -1460,8 +1423,7 @@
                 btn.innerHTML = `<span class="spinner-border spinner-border-sm" role="status"></span> 처리 중... (${done}/${total})`;
             };
             try {
-                const flatten = document.getElementById('maskFlatten').checked;
-                const bytes = flatten ? await buildMaskedPdfFlatten(onProgress) : await buildMaskedPdfOverlay(onProgress);
+                const bytes = await buildMaskedPdfFlatten(onProgress);
                 const baseName = maskState.fileName.replace(/\.pdf$/i, '');
                 saveAs(new Blob([bytes], { type: 'application/pdf' }), `${baseName}_masked.pdf`);
             } catch (err) {
