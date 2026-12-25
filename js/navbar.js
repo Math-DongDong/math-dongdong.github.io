@@ -17,7 +17,6 @@
                     "items": [
                         { "name": "덧셈, 뺄셈", "path": "pages/middleschool/1/plus_minus.html" },
                         { "name": "곱셈, 나눗셈", "path": "pages/middleschool/1/multiply_divide.html" },
-                        { "name": "정수 할리갈리", "path": "pages/middleschool/game/integer_halligalli.html" },
                         { "name": "생각을 읽는 마법구슬", "path": "pages/middleschool/1/read_mind.html" },
                         { "name": "좌표평면 오목", "path": "pages/middleschool/1/gridgomoku.html" },
                         { "name": "좀비 헌터", "path": "pages/middleschool/1/zombiehunter.html" },
@@ -48,6 +47,7 @@
                 {
                     "title": "보드게임",
                     "items": [
+                        { "name": "정수 할리갈리", "path": "pages/middleschool/game/integer_halligalli.html" },
                         { "name": "스트림스", "path": "pages/middleschool/game/streams.html" },
                         { "name": "Pig Game", "path": "pages/middleschool/game/pig_game.html" },
                         { "name": "블로토 대령 게임", "path": "pages/middleschool/game/blottogame.html" },
