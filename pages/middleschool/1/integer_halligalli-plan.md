@@ -131,7 +131,7 @@
 
 3. **경기 종료 및 승패 기록 (`유형 D` `settleMatch` 패턴)**:
    - **종료 조건**: 생존자가 `1명`만 남거나, 제한 시간(`180초`) / 최대 턴(`60턴`) 도달 시 총 보유 카드 최다자 1위.
-   - **승패 1회 반영**: `유형D-익명대전형.html`의 `finishMatchAtomic(matchId, winner, reason)` + `settleMatch(matchId, data)`(`matches/{matchId}/statsApplied` 트랜잭션 선점) 패턴을 사용하여 **1위만 `wins: increment(1)`, 나머지 참여자는 `losses: increment(1)`**을 한 번만 반영합니다. (유형 D는 `myScore = { wins, losses }` 구조 사용)
+   - **승패 1회 반영**: `유형D-익명대전형.html`의 `finishMatchAtomic(matchId, winner, reason)` + `settleMatch(matchId, data)`(`matches/{matchId}/statsApplied` 트랜잭션 선점) 패턴을 사용하되, 템플릿의 `[p1, p2]` 고정 배열 대신 **`data.playerOrder` 배열을 순회**하여 **1위만 `wins: increment(1)`, 나머지 참여자는 `losses: increment(1)`**을 한 번만 반영합니다. (유형 D는 `myScore = { wins, losses }` 구조 사용)
 
 ---
 
@@ -163,7 +163,56 @@
    - `import { ..., rtdbIntHalligalli } from '../../js/firebase-config.js';` 추가
    - `RTDBS` 배열에 `{ name: '정수 할리갈리', db: rtdbIntHalligalli }` 추가
 3. **Firebase Console 보안 규칙 배포 & 권한 동기화**:
-   - Firebase Console → `inthalligalli` RTDB → `[규칙]`에 기존 대전형 DB와 동일한 구조의 규칙(`teacher_uids`, `room_index`, `rooms/{roomCode}/status`, `rooms/{roomCode}/settings`, `players`, `waiting`, `matches`, `matchLock`) 게시 및 App Check 적용
+   - Firebase Console → `inthalligalli` RTDB → `[규칙]`에 아래 전용 규칙을 게시하고 App Check 적용:
+     ```json
+     {
+       "rules": {
+         ".read": false,
+         ".write": false,
+         "teacher_uids": {
+           ".read": "auth != null && auth.uid === '81v0uN5YhFOFXtxn9xisGh5CTka2'",
+           ".write": "auth != null && auth.uid === '81v0uN5YhFOFXtxn9xisGh5CTka2'",
+           "$uid": { ".validate": "newData.isBoolean()" }
+         },
+         "room_index": {
+           ".read": "auth != null && root.child('teacher_uids').child(auth.uid).val() === true",
+           "$code": {
+             ".write": "auth != null && root.child('teacher_uids').child(auth.uid).val() === true"
+           }
+         },
+         "rooms": {
+           "$code": {
+             ".read": "auth != null && root.child('teacher_uids').child(auth.uid).val() === true",
+             ".write": "auth != null && root.child('teacher_uids').child(auth.uid).val() === true",
+             "status": { ".read": true },
+             "settings": { ".read": true },
+             "players": {
+               "$nick": {
+                 ".read": true,
+                 ".write": "root.child('rooms').child($code).child('status').exists()"
+               }
+             },
+             "waiting": {
+               ".read": true,
+               "$nick": {
+                 ".write": "root.child('rooms').child($code).child('status').exists()"
+               }
+             },
+             "matchLock": {
+               ".read": true,
+               ".write": "root.child('rooms').child($code).child('status').exists()"
+             },
+             "matches": {
+               "$matchId": {
+                 ".read": true,
+                 ".write": "root.child('rooms').child($code).child('status').exists()"
+               }
+             }
+           }
+         }
+       }
+     }
+     ```
    - 규칙 게시 후 관리자 계정으로 `pages/admin/account_manager.html` 접속 → **`[권한 동기화]`** 버튼 클릭
 
 > **주의 (원칙 3 준수)**: 방 노드를 통째로 읽지 말고, 입장 시 `room.exists(code, 'status')`로 방 존재만 확인한 뒤 `get(ref(db, 'rooms/' + code + '/settings/playerMode'))` 한 칸만 읽어 `2p`/`3p` 모드를 판별하세요.
@@ -317,7 +366,13 @@
    - ② `customPrompt`로 방 메모 입력 (예: `1학년 2반`)
    - ③ `room.createRoom(code, { status: 'playing', settings: { playerMode } }, { memo, playerMode })` 저장
 2. **방 선택 드롭다운 & 상단 배지**:
-   - 드롭다운(`#admin-room-select`) 라벨: `[2인] ABCD | 1반` 또는 `[3인] EFGH | 2반`
+   - `room.loadRooms()` 호출 시 커스텀 `labelFn`을 전달하여 드롭다운(`#admin-room-select`)에 `[2인] ABCD | 1반` 또는 `[3인] EFGH | 2반` 형태로 표시:
+     ```js
+     await room.loadRooms($('admin-room-select'), (code, r) => {
+         const tag = r?.playerMode === '3p' ? '[3인]' : '[2인]';
+         return r?.memo ? `${tag} ${code} | ${r.memo}` : `${tag} ${code}`;
+     });
+     ```
    - 방 정보 배지 영역:
      - `#admin-player-count`: `N명 접속` (`heartbeatStatus(p, { now }).key === 'online'` 기준)
      - `#admin-room-player-mode`: `👥 2인 대전 (중앙카드 · 방식B)` (파란 배지) / `👥 3인 대전 (3인오픈 · 방식A)` (초록 배지)
@@ -367,7 +422,10 @@
    - **대형 `[🔔 할리갈리! (합 = 0)]` 버튼** (`min-height: 80px`, 오답 시 3초 쿨다운 타이머 표시)
 4. **내 카드 영역**:
    - 내 오픈 카드 슬롯, 내 남은 덱 장수, **`[🃏 카드 뒤집기]` 버튼** (내 차례에만 활성화, 8초 카운트다운)
-5. **하단 탈출구 & 전적 카드**: `#btn-abandon-match` (상대 응답 없음 시), 내 `승 / 패` + `종 성공 / 헛종` 카드
+5. **하단 탈출구 & 전적 카드**: `#btn-abandon-match` (매칭 직후 첫 수 전 응답 없음 시에만 노출), 내 `승 / 패` + `종 성공 / 헛종` 카드
+6. **모바일 터치 최적화**:
+   - `#game-section`은 스마트폰 세로 화면에서 스크롤 없이 한눈에 들어오도록 컴팩트하게 배치 (`touch-action: manipulation`, `user-select: none`).
+   - `[🔔 할리갈리!]` 버튼과 `[🃏 카드 뒤집기]` 버튼은 하단 엄지 영역에 배치하고 최소 높이 `56px ~ 80px` 확보.
 
 ---
 

@@ -1,0 +1,1415 @@
+<!DOCTYPE html>
+<!--
+  정수 할리갈리 — 익명 실시간 대전 (유형 D)
+  · 2인: 두 사람의 오픈 카드 + 중앙 기준 카드 = 0
+  · 3인: 세 사람의 오픈 카드 = 0 (한 명이 빠지면 중앙 기준 카드를 켜고 2인 방식으로 계속)
+  · Firestore 는 닉네임 이름표만, 진행은 전용 RTDB(inthalligalli)
+
+  ⚠ 유형 D 템플릿의 네 곳은 지우지 마세요.
+    ① 하트비트 트랜잭션  ② onDisconnect 해제  ③ 매칭 잠금  ④ 활성 대기자 판정
+-->
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#ffffff">
+    <title>정수 할리갈리</title>
+    <meta name="description" content="테이블 위 정수 카드 3장의 합이 0이 되는 순간 종을 치는 2~3인 실시간 암산 게임입니다.">
+    <link rel="icon" href="../../../assets/images/mainPage/동동이.jpg" type="image/jpeg">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
+    <link rel="stylesheet" href="../../../css/navbar.css">
+    <link rel="stylesheet" href="../../../css/dashboard.css">
+    <style>
+        .status-dot { display:inline-block; width:9px; height:9px; border-radius:50%;
+                      margin-right:4px; vertical-align:middle; }
+        .status-online  { background-color:#198754; }
+        .status-away    { background-color:#ffc107; }
+        .status-offline { background-color:#dc3545; }
+        .status-idle    { background-color:#ced4da; }
+
+        .waiting-spinner {
+            width:60px; height:60px; border:5px solid #e9ecef; border-top:5px solid #0d6efd;
+            border-radius:50%; animation:spin 1s linear infinite; margin:0 auto 16px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ── 카드 ── 크기는 화면 높이를 따라가, 게임 화면이 스크롤 없이 들어오게 합니다 */
+        #game-section {
+            --card-h:clamp(56px, calc((100vh - 330px) / 3), 116px);
+            --card-h:clamp(56px, calc((100dvh - 330px) / 3), 116px);
+            -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
+        }
+        .play-card {
+            width:calc(var(--card-h) * .72); height:var(--card-h); flex:none;
+            border:5px solid #cbd5e1; border-radius:14px; background:#fff;
+            display:flex; align-items:center; justify-content:center; text-align:center; line-height:1.2;
+            font-size:calc(var(--card-h) * .32); font-weight:800; font-variant-numeric:tabular-nums;
+            box-shadow:0 4px 12px rgba(15,23,42,.08);
+        }
+        .play-card.positive { border-color:#2563eb; color:#1d4ed8; }
+        .play-card.negative { border-color:#dc2626; color:#b91c1c; }
+        .play-card.zero     { border-color:#16a34a; color:#15803d; }
+        .play-card.empty    { border-style:dashed; color:#94a3b8; font-size:.7rem; box-shadow:none; }
+        .play-card.fresh    { animation:card-in .25s ease-out; }
+        @keyframes card-in { from { transform:scale(.7) rotateY(70deg); } to { transform:none; } }
+
+        .seat { position:relative; border:2px solid #e5e7eb; border-radius:16px; padding:.35rem;
+                display:flex; flex-direction:column; align-items:center; gap:.2rem; height:100%; }
+        .seat.current-turn { border-color:#f59e0b; background:#fffbeb; }
+        .seat-out { position:absolute; inset:0; border-radius:14px; background:rgba(255,255,255,.88);
+                    display:flex; align-items:center; justify-content:center; font-weight:800; color:#dc2626; }
+        .seat-name { font-weight:700; font-size:.85rem; line-height:1.2; word-break:keep-all; text-align:center; }
+        .seat-away { font-size:.75rem; font-weight:700; color:#b45309; line-height:1; }
+
+        /* ── 종 ── */
+        #btn-bell { min-height:76px; font-size:1.45rem; font-weight:800; border-radius:18px; }
+        #btn-flip { min-height:48px; font-weight:700; border-radius:14px; }
+        /* 연타해도 화면이 확대되지 않고, 누르는 즉시 반응합니다 */
+        button { touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+        .bell-shake { animation:bell-shake .45s ease-in-out 2; }
+        @keyframes bell-shake { 0%,100% { transform:translateX(0); } 25% { transform:translateX(-9px); } 75% { transform:translateX(9px); } }
+
+        /* 알림 줄은 높이를 고정해 종 버튼이 위아래로 밀리지 않게 합니다 */
+        #event-toast { min-height:2.5rem; display:flex; align-items:center; justify-content:center;
+                       font-weight:700; border-radius:12px; font-size:.9rem; line-height:1.25; }
+
+        /* ── 모바일 ── */
+        main.container { padding-left:max(.75rem, env(safe-area-inset-left)); padding-right:max(.75rem, env(safe-area-inset-right));
+                         padding-bottom:max(1rem, env(safe-area-inset-bottom)); }
+        /* 게임 중: 상단 메뉴를 숨겨 자리를 넓히고 실수로 나가는 것을 막습니다. 당겨서 새로고침도 끕니다 */
+        html.in-game, body.in-game { overscroll-behavior:none; }
+        body.in-game > header, body.in-game #room-info-row { display:none; }
+        body.in-game main.container { padding-top:max(.4rem, env(safe-area-inset-top)) !important; padding-bottom:max(.4rem, env(safe-area-inset-bottom)); }
+
+        /* 휴대폰 가로 모드: 왼쪽 카드, 오른쪽 버튼 */
+        @media (orientation: landscape) and (max-height: 520px) {
+            #game-section { --card-h:clamp(46px, calc((100dvh - 200px) / 3), 96px); }
+            #game-section .game-col { width:100%; flex:0 0 100%; max-width:100%; }
+            .game-board { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:.75rem; align-items:start; }
+            #btn-bell { min-height:120px; }
+        }
+
+        /* 교사 표를 옆으로 넘겨도 닉네임은 남습니다 */
+        #admin-players-table th:nth-child(2), #admin-players-table td:nth-child(2) {
+            position:sticky; left:0; z-index:1; background-color:#fff; }
+
+        @media (prefers-reduced-motion: reduce) {
+            .waiting-spinner, .play-card.fresh, .bell-shake { animation:none; }
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+</head>
+
+<body>
+    <header>
+        <div id="navbar-placeholder"></div>
+        <script src="../../../js/navbar.js" data-type="middleschool"></script>
+    </header>
+
+    <main class="container py-3">
+        <div class="text-end mb-2" id="room-info-row">
+            <span class="badge bg-secondary fs-6" id="nav-room-info">대기 중</span>
+        </div>
+
+        <!-- ==================== 1. 랜딩 ==================== -->
+        <section id="landing-section" class="section-container active-section text-center py-4">
+            <h1 class="fw-bold mb-3">🔔 정수 할리갈리</h1>
+            <p class="text-muted mb-4">테이블 위 카드 <b>3장의 합이 0</b>이 되는 순간, 가장 먼저 종을 치세요!</p>
+            <div class="row justify-content-center">
+                <div class="col-md-5">
+                    <div id="room-entrance-container"></div>
+                    <details class="text-start border rounded-4 p-3 small">
+                        <summary class="fw-bold">📖 게임 방법</summary>
+                        <ul class="mt-2 mb-0 ps-3">
+                            <li>내 차례에 <b>카드 뒤집기</b>를 누릅니다. 8초가 지나면 자동으로 뒤집힙니다.</li>
+                            <li>2인 대전: 두 사람의 카드 + <b>중앙 카드</b>의 합이 0이면 종!</li>
+                            <li>3인 대전: 세 사람의 카드의 합이 0이면 종!</li>
+                            <li>성공하면 펼쳐진 카드를 모두 가져갑니다.</li>
+                            <li>합이 0이 아닌데 치면 다른 사람에게 1장씩 주고, 3초 동안 종이 잠깁니다.</li>
+                            <li>카드를 모두 잃으면 탈락, 3분 또는 60번 뒤집으면 카드가 가장 많은 사람이 승리합니다.</li>
+                        </ul>
+                    </details>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== 2. 대기실 ==================== -->
+        <section id="waiting-section" class="section-container" style="display:none;">
+            <div class="row justify-content-center">
+                <div class="col-md-6 text-center">
+                    <div class="card shadow-sm border-0 rounded-4 p-5">
+                        <h3 class="fw-bold mb-2 text-primary" id="waiting-nickname">닉네임</h3>
+                        <p class="text-muted mb-4" id="waiting-mode">상대를 기다리고 있습니다...</p>
+                        <div class="waiting-spinner"></div>
+                        <p class="text-muted small">화면을 계속 켜 두어야 매칭됩니다.</p>
+                        <div class="mt-3"><span class="badge bg-light text-dark fs-6" id="waiting-count">대기 중: 1명</span></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== 3. 대전 화면 ==================== -->
+        <section id="game-section" class="section-container" style="display:none;">
+            <div class="row justify-content-center">
+                <div class="col-lg-6 col-md-8 text-center game-col">
+                    <div class="d-flex justify-content-between align-items-center gap-1 mb-1">
+                        <span class="badge bg-dark" id="game-mode-badge">2인 대전</span>
+                        <span class="badge bg-warning text-dark text-truncate" id="turn-badge">차례 확인 중</span>
+                        <span class="badge bg-light text-dark border" id="game-clock">3:00</span>
+                    </div>
+
+                    <div class="game-board">
+                        <div>
+                            <div class="row g-2 mb-1 justify-content-center" id="opponent-area"></div>
+
+                            <div id="center-area" class="d-none justify-content-center align-items-center gap-2 mb-1">
+                                <span class="small fw-bold text-secondary text-end">중앙<br>기준 카드</span>
+                                <div class="play-card empty" id="center-card"></div>
+                                <span class="small text-secondary text-start">교체까지<br><b id="center-counter"></b></span>
+                            </div>
+
+                            <div class="seat mb-1" id="my-seat">
+                                <div class="seat-name">나 · <span id="my-name"></span></div>
+                                <div class="d-flex align-items-center gap-3">
+                                    <div class="play-card empty" id="my-card"></div>
+                                    <span class="badge bg-light text-dark border fs-6" id="my-deck-count">🃏 0장</span>
+                                </div>
+                                <div class="seat-out d-none" id="my-out">탈락 · 남은 경기를 지켜보세요</div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div id="event-toast" class="alert alert-light border py-1 px-2 mb-1" role="status" aria-live="polite"></div>
+                            <button type="button" id="btn-flip" class="btn btn-primary w-100 mb-2">🃏 카드 뒤집기</button>
+                            <button type="button" id="btn-bell" class="btn btn-warning w-100 shadow">🔔 할리갈리! (합 = 0)</button>
+                            <button type="button" id="btn-abandon-match" class="btn btn-outline-secondary fw-bold w-100 mt-2 d-none">
+                                🔄 상대 응답 없음 — 경기 취소
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="card shadow-sm border-0 rounded-4 p-2 mt-3">
+                        <div class="row text-center fw-bold">
+                            <div class="col-3 text-success">승 <span id="score-win">0</span></div>
+                            <div class="col-3 text-danger">패 <span id="score-lose">0</span></div>
+                            <div class="col-3 text-primary">성공 <span id="score-bell-ok">0</span></div>
+                            <div class="col-3 text-secondary">헛종 <span id="score-bell-fail">0</span></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== 4. 교사 대시보드 ==================== -->
+        <section id="admin-section" class="section-container" style="display:none;">
+            <div class="admin-card mb-4">
+                <!-- 학생 정보를 쓰지 않으므로 PIN 초기화 버튼을 만들지 않습니다. -->
+                <div id="dash-header-placeholder"></div>
+                <script src="../../../js/dashboard-header.js?v=4.2" data-title="정수 할리갈리 대시보드" data-export="false"
+                    data-pin-reset="false" data-select-id="admin-room-select"></script>
+
+                <div class="row g-2 mb-4 text-center">
+                    <div class="col-6 col-lg-3"><div class="dash-stat-box h-100">
+                        <div class="small text-muted">방 인원 / 매치</div>
+                        <div class="fw-bold fs-5" id="stat-match">-</div>
+                    </div></div>
+                    <div class="col-6 col-lg-3"><div class="dash-stat-box h-100">
+                        <div class="small text-muted">학급 종 정확도</div>
+                        <div class="fw-bold fs-4 text-primary" id="stat-accuracy">-</div>
+                    </div></div>
+                    <div class="col-6 col-lg-3"><div class="dash-stat-box h-100">
+                        <div class="small text-muted">총 종 성공 / 헛종</div>
+                        <div class="fw-bold fs-4" id="stat-bells">-</div>
+                    </div></div>
+                    <div class="col-6 col-lg-3"><div class="dash-stat-box h-100">
+                        <div class="small text-muted">평균 승리 수</div>
+                        <div class="fw-bold fs-4 text-success" id="stat-wins">-</div>
+                    </div></div>
+                </div>
+
+                <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+                    <h5 class="fw-bold mb-0">👥 참가자 현황</h5>
+                    <div class="d-flex gap-2 flex-wrap">
+                        <span class="badge fs-6 d-none" id="admin-room-player-mode"></span>
+                        <span class="badge bg-info fs-6" id="admin-player-count">0명 접속</span>
+                    </div>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-hover text-center align-middle mb-0 text-nowrap" id="admin-players-table">
+                        <thead class="table-light">
+                            <tr>
+                                <th>상태</th><th>닉네임</th><th>대전 현황</th><th>승</th><th>패</th>
+                                <th>종 성공</th><th>헛종</th><th>정확도</th><th>획득 카드</th><th>관리</th>
+                            </tr>
+                        </thead>
+                        <tbody id="admin-players-tbody">
+                            <tr><td colspan="10" class="py-4 text-muted">방을 선택해주세요.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="admin-card mb-4">
+                <h5 class="fw-bold mb-3">⚔️ 실시간 매치 현황</h5>
+                <div class="table-responsive">
+                    <table class="table text-center align-middle mb-0">
+                        <thead class="table-light">
+                            <tr><th>모드</th><th>참가자 (남은 카드)</th><th>진행 상태</th></tr>
+                        </thead>
+                        <tbody id="admin-matches-tbody">
+                            <tr><td colspan="3" class="py-4 text-muted">방을 선택해주세요.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- 방 만들기: 인원 모드 선택 -->
+    <div class="modal fade" id="mode-modal" tabindex="-1" aria-labelledby="mode-modal-title" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content rounded-4">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="mode-modal-title">인원 모드 선택</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+                </div>
+                <div class="modal-body d-grid gap-3">
+                    <button type="button" class="btn btn-outline-primary btn-lg fw-bold" data-mode="2p">
+                        👥 2인 대전<br><small>중앙 카드 + 두 사람의 카드</small>
+                    </button>
+                    <button type="button" class="btn btn-outline-success btn-lg fw-bold" data-mode="3p">
+                        👥 3인 대전<br><small>세 사람의 카드</small>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { rtdbIntHalligalli as db, db as fsdb } from "../../../js/firebase-config.js";
+        import {
+            renderRoomEntrance, customAlert, customConfirm, customPrompt,
+            isValidRtdbKey, rememberEntrance, getRoomDeviceTag, rerollRoomNickname
+        } from "../../../js/room-auth.js?v=4.5";
+        import {
+            rtdbRoom, bindDeleteRoomButton, statusBadge, heartbeatStatus, escapeHtml, safeNumber
+        } from "../../../js/game-kit.js?v=4.7";
+        import {
+            ref, set, get, update, remove, onValue, serverTimestamp, increment,
+            runTransaction, onDisconnect
+        } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-database.js";
+        import {
+            collection, getDocs, deleteDoc
+        } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
+
+        // #region RULES — 화면·DB 와 무관한 게임 규칙 (여기만 떼어 시험할 수 있습니다)
+        const CARD_COUNTS = [[0, 6], [1, 8], [-1, 8], [2, 8], [-2, 8], [3, 7], [-3, 7], [4, 6], [-4, 6], [5, 4], [-5, 4]];
+        const CENTER_DECK_SIZE = 12;
+        const NO_BELL_LIMIT = 10;
+        const TURN_LIMIT = 60;
+        const FINAL_WINDOW_MS = 5000;      // 마지막 카드 뒤에도 종을 칠 수 있는 시간
+
+        function shuffle(list) {
+            const a = [...list];
+            for (let i = a.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [a[i], a[j]] = [a[j], a[i]];
+            }
+            return a;
+        }
+
+        function buildDeck() {
+            return CARD_COUNTS.flatMap(([value, count]) => Array(count).fill(value));
+        }
+
+        function createMatchState(players, mode, now) {
+            const deck = shuffle(buildDeck());
+            const useCenter = mode === '2p';
+            const centerDeck = useCenter ? deck.splice(0, CENTER_DECK_SIZE) : [];
+            const perPlayer = deck.length / players.length;
+            const decks = {}, eliminated = {};
+            players.forEach((nick, i) => {
+                decks[nick] = deck.slice(i * perPlayer, (i + 1) * perPlayer);
+                eliminated[nick] = false;
+            });
+            return {
+                playerMode: mode, playerCount: players.length, playerOrder: players,
+                status: 'playing', turnIndex: 0, turnSeq: 0, boardSeq: 0, turnStartedAt: now,
+                noBellTurns: 0, useCenterCard: useCenter,
+                centerCard: useCenter ? centerDeck.shift() : null,
+                centerDeck, usedCenterCards: [], decks, eliminated, statsApplied: false
+            };
+        }
+
+        // RTDB 는 빈 배열·빈 객체를 지워 버리므로 읽은 뒤에는 항상 모양을 되살립니다.
+        const asList = (x) => (Array.isArray(x) ? x.filter(v => v !== null && v !== undefined) : []);
+
+        function normalizeMatch(m) {
+            m.playerOrder = asList(m.playerOrder);
+            m.decks = m.decks || {};
+            m.piles = m.piles || {};
+            m.eliminated = m.eliminated || {};
+            m.centerDeck = asList(m.centerDeck);
+            m.usedCenterCards = asList(m.usedCenterCards);
+            m.playerOrder.forEach(n => {
+                m.decks[n] = asList(m.decks[n]);
+                m.piles[n] = asList(m.piles[n]);
+            });
+            return m;
+        }
+
+        const survivorsOf = (m) => m.playerOrder.filter(n => !m.eliminated?.[n]);
+        const cardCount = (m, nick) => asList(m.decks?.[nick]).length + asList(m.piles?.[nick]).length;
+        const topCard = (m, nick) => asList(m.piles?.[nick]).slice(-1)[0];
+
+        /** 생존자 모두가 1장 이상 펼쳤고, 중앙 카드 모드라면 중앙 카드도 있어야 종 판정이 가능합니다. */
+        function canRing(m) {
+            return survivorsOf(m).every(n => asList(m.piles?.[n]).length > 0)
+                && (!m.useCenterCard || typeof m.centerCard === 'number');
+        }
+
+        function tableSum(m) {
+            return survivorsOf(m).reduce((sum, n) => sum + Number(topCard(m, n) ?? 0), 0)
+                + (m.useCenterCard ? Number(m.centerCard ?? 0) : 0);
+        }
+
+        function drawCenter(m) {
+            if (typeof m.centerCard === 'number') m.usedCenterCards.push(m.centerCard);
+            if (!m.centerDeck.length) {
+                m.centerDeck = shuffle(m.usedCenterCards);
+                m.usedCenterCards = [];
+            }
+            m.centerCard = m.centerDeck.shift();
+            m.noBellTurns = 0;
+        }
+
+        /** 3인전에서 2명만 남으면 중앙 카드를 켭니다. 3인 배분에는 중앙 덱이 없어 새로 12장을 만듭니다. */
+        function enableCenterIfNeeded(m) {
+            if (m.useCenterCard || survivorsOf(m).length !== 2) return;
+            m.useCenterCard = true;
+            m.centerDeck = shuffle(buildDeck()).slice(0, CENTER_DECK_SIZE);
+            m.centerCard = null;
+            drawCenter(m);
+        }
+
+        /** fromIndex 부터 뒤집을 카드가 있는 생존자에게 차례를 넘깁니다. 아무도 없으면 false */
+        function passTurnTo(m, fromIndex, now) {
+            const size = m.playerOrder.length;
+            for (let step = 0; step < size; step++) {
+                const index = (fromIndex + step) % size;
+                const nick = m.playerOrder[index];
+                if (!m.eliminated[nick] && m.decks[nick].length) {
+                    m.turnIndex = index;
+                    m.turnStartedAt = now;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function finishState(m, winner, reason) {
+            m.status = 'finished';
+            m.winner = winner || null;
+            m.endReason = reason;
+            m.finalDeadline = null;
+            return m;
+        }
+
+        /** 시간·턴 종료: 카드(덱+더미)가 가장 많은 생존자. 공동 1위는 무승부 */
+        function finishByCount(m, reason) {
+            const alive = survivorsOf(m);
+            const best = Math.max(...alive.map(n => cardCount(m, n)));
+            const leaders = alive.filter(n => cardCount(m, n) === best);
+            return finishState(m, leaders.length === 1 ? leaders[0] : null, reason);
+        }
+
+        /** 더 뒤집을 수 없으면 마지막 기회 시간을 열고, 다시 뒤집을 수 있게 되면 닫습니다. */
+        function updateFinalWindow(m, now) {
+            const noCards = survivorsOf(m).every(n => !m.decks[n].length);
+            if (m.turnSeq >= TURN_LIMIT || noCards) m.finalDeadline = m.finalDeadline || now + FINAL_WINDOW_MS;
+            else m.finalDeadline = null;
+        }
+
+        /** 카드 뒤집기. 할 수 없으면 undefined (트랜잭션 중단) */
+        function applyFlip(m, nick, expectedSeq, now) {
+            if (!m || m.status !== 'playing') return;
+            normalizeMatch(m);
+            if (m.playerOrder[m.turnIndex] !== nick || m.turnSeq !== expectedSeq) return;
+            if (m.eliminated[nick] || m.finalDeadline || !m.decks[nick].length) return;
+
+            const card = m.decks[nick].shift();
+            m.piles[nick].push(card);
+            m.turnSeq += 1;
+            m.boardSeq += 1;
+            m.lastEvent = { type: 'flip', by: nick, seq: m.boardSeq, ts: now };
+
+            if (m.useCenterCard) {
+                m.noBellTurns = (m.noBellTurns || 0) + 1;
+                // 방금 뒤집은 카드로 합이 0이 됐다면 종 칠 기회를 빼앗지 않고 다음 턴에 교체합니다.
+                if (m.noBellTurns >= NO_BELL_LIMIT && !(canRing(m) && tableSum(m) === 0)) {
+                    drawCenter(m);
+                    m.lastEvent = { type: 'center_reroll', by: nick, newCard: m.centerCard, seq: m.boardSeq, ts: now };
+                }
+            }
+
+            passTurnTo(m, m.turnIndex + 1, now);
+            updateFinalWindow(m, now);
+            return m;
+        }
+
+        /**
+         * 종 치기. seenBoardSeq 는 학생이 누를 때 보고 있던 판 번호입니다.
+         * 그 사이 판이 바뀌었으면 상도 벌도 주지 않습니다.
+         */
+        function applyBell(m, nick, seenBoardSeq, now) {
+            if (!m || m.status !== 'playing') return;
+            normalizeMatch(m);
+            if (!m.playerOrder.includes(nick) || m.eliminated[nick]) return;
+            if (m.boardSeq !== seenBoardSeq || !canRing(m)) return;
+
+            const sum = tableSum(m);
+            m.boardSeq += 1;
+
+            if (sum === 0) {
+                const won = shuffle(m.playerOrder.flatMap(n => m.piles[n]));
+                m.piles = {};
+                m.playerOrder.forEach(n => { m.piles[n] = []; });
+                m.decks[nick].push(...won);
+                m.noBellTurns = 0;
+                m.playerOrder.forEach(n => { if (!cardCount(m, n)) m.eliminated[n] = true; });
+                m.lastEvent = { type: 'bell_success', by: nick, sum, cardsWon: won.length, seq: m.boardSeq, ts: now };
+                if (survivorsOf(m).length <= 1) return finishState(m, survivorsOf(m)[0], 'all_cards');
+                if (m.useCenterCard) drawCenter(m);
+                else enableCenterIfNeeded(m);
+                passTurnTo(m, m.playerOrder.indexOf(nick), now);
+                if (m.turnSeq >= TURN_LIMIT) return finishByCount(m, 'turn_limit');
+            } else {
+                let given = 0;
+                survivorsOf(m).filter(n => n !== nick).forEach(other => {
+                    // 덱이 비면 더미의 가장 오래된 카드를 줘서, 보이는 카드는 되도록 그대로 둡니다.
+                    const source = m.decks[nick].length ? m.decks[nick] : m.piles[nick];
+                    if (!source.length) return;
+                    m.decks[other].push(source.shift());
+                    given += 1;
+                });
+                m.lastEvent = { type: 'bell_fail', by: nick, sum, cardsGiven: given, seq: m.boardSeq, ts: now };
+                if (!cardCount(m, nick)) {
+                    m.eliminated[nick] = true;
+                    if (survivorsOf(m).length <= 1) return finishState(m, survivorsOf(m)[0], 'all_cards');
+                    enableCenterIfNeeded(m);
+                }
+                const current = m.playerOrder[m.turnIndex];
+                if (m.eliminated[current] || !m.decks[current].length) passTurnTo(m, m.turnIndex, now);
+            }
+            updateFinalWindow(m, now);
+            return m;
+        }
+
+        /** 연결이 끊겨 eliminated 만 표시된 사람을 정리합니다. 정리할 것이 없으면 undefined */
+        function applyDropouts(m, now) {
+            if (!m || m.status !== 'playing') return;
+            normalizeMatch(m);
+            const left = m.playerOrder.filter(n => m.eliminated[n] && cardCount(m, n) > 0);
+            if (!left.length) return;
+            left.forEach(n => { m.decks[n] = []; m.piles[n] = []; });
+            const alive = survivorsOf(m);
+            if (alive.length <= 1) return finishState(m, alive[0], 'offline');
+            enableCenterIfNeeded(m);
+            m.boardSeq += 1;
+            m.lastEvent = { type: 'player_left', by: left[0], seq: m.boardSeq, ts: now };
+            const current = m.playerOrder[m.turnIndex];
+            if (m.eliminated[current] || !m.decks[current].length) passTurnTo(m, m.turnIndex, now);
+            updateFinalWindow(m, now);
+            return m;
+        }
+        /** 끊긴 지 graceMs 가 지난 사람을 탈락 처리합니다. self 는 지금 접속해 있는 자신 */
+        function applyAbsences(m, self, graceMs, now) {
+            if (!m || m.status !== 'playing') return;
+            normalizeMatch(m);
+            const gone = m.playerOrder.filter(n => n !== self && !m.eliminated[n] && m.away?.[n] && now - m.away[n] >= graceMs);
+            if (!gone.length) return;
+            gone.forEach(n => { m.eliminated[n] = true; });
+            // 남은 카드가 없는 사람만 빠진 경우에도 승패는 정해야 합니다.
+            const alive = survivorsOf(m);
+            return applyDropouts(m, now) || (alive.length <= 1 ? finishState(m, alive[0], 'offline') : m);
+        }
+        // #endregion RULES
+
+        // =====================================================================
+        // 설정
+        // =====================================================================
+        const HEARTBEAT_MS = 10000;
+        const ONLINE_MS = 40000;           // 입장 시 같은 이름이 지금 접속 중인지 판정
+        const WAITER_STALE_MS = 25000;     // 대기열 생존 신호 신선도
+        const MATCH_LOCK_MS = 3000;
+        const NICK_RETRY = 5;
+        const TURN_MS = 8000;              // 지나면 자동 뒤집기
+        const TURN_GRACE_MS = 3000;        // 차례인 학생 화면이 멈춰 있으면 다른 학생 화면이 대신 뒤집음
+        const FLIP_DELAY_MS = 1200;        // 직전 카드를 볼 시간
+        const BELL_LOCK_MS = 3000;
+        const MATCH_MS = 180000;
+        const STALE_MATCH_MS = 20000;      // 판이 이만큼 멈추면 취소 버튼 표시
+        const RESULT_MS = 4000;
+        const RECONNECT_GRACE_MS = 15000;  // 휴대폰이 잠깐 끊겨도 이 안에 돌아오면 계속합니다
+
+        const FS_COLL = "integer_halligalli_records";
+        function studentsRef(code) { return collection(fsdb, FS_COLL, code, "students"); }
+        function nicknamesRef(code) { return collection(fsdb, FS_COLL, code, "nicknames"); }
+
+        const room = rtdbRoom(db, {
+            roomsPath: 'rooms', indexPath: 'room_index',
+            linked: [{ fs: FS_COLL, subs: ['nicknames'] }]
+        });
+
+        // =====================================================================
+        // 상태
+        // =====================================================================
+        let currentRoom = null, currentUser = null, isTeacher = false;
+        let localSessionId = null, isKicked = false;
+        let myScore = { wins: 0, losses: 0 };
+        let myBells = { success: 0, fail: 0 };
+        let serverOffset = 0;
+        let heartbeatTimer = null, gameTimer = null;
+        let currentMatchId = null, lastOpponent = null, isMatching = false;
+        let unsubMe = null, unsubWaiting = null, unsubMatchPtr = null, unsubMatch = null;
+        let waitersCache = {};
+        let roomPlayerMode = '2p';
+        let match = null, shownEventSeq = 0, bellLockUntil = 0;
+        let isFlipping = false, isRinging = false, isAdvancing = false;
+        let isConnected = false, wakeLock = null;
+
+        function $(id) { return document.getElementById(id); }
+        function serverNow() { return Date.now() + serverOffset; }
+        function showSection(id) {
+            ['landing-section', 'waiting-section', 'game-section', 'admin-section']
+                .forEach(s => { const el = $(s); if (el) el.style.display = 'none'; });
+            $(id).style.display = 'block';
+            const inGame = id === 'game-section';
+            document.body.classList.toggle('in-game', inGame);
+            document.documentElement.classList.toggle('in-game', inGame);
+            if (inGame) window.scrollTo(0, 0);
+        }
+        function playerRef(nick = currentUser) { return ref(db, `rooms/${currentRoom}/players/${nick}`); }
+        function waitRef(nick = currentUser) { return ref(db, `rooms/${currentRoom}/waiting/${nick}`); }
+        function matchRef(id) { return ref(db, `rooms/${currentRoom}/matches/${id}`); }
+        function myAwayRef(id) { return ref(db, `rooms/${currentRoom}/matches/${id}/away/${currentUser}`); }
+        const needCount = () => (roomPlayerMode === '3p' ? 3 : 2);
+
+        onValue(ref(db, '.info/serverTimeOffset'), s => { serverOffset = s.val() || 0; });
+
+        // 대기·대전 중에는 휴대폰 화면이 꺼지지 않게 합니다 (지원하지 않는 기기는 그냥 지나감)
+        async function keepScreenOn() {
+            if (!('wakeLock' in navigator) || document.hidden || !currentRoom || wakeLock) return;
+            try {
+                wakeLock = await navigator.wakeLock.request('screen');
+                wakeLock.addEventListener('release', () => { wakeLock = null; });
+            } catch (e) { }
+        }
+        document.addEventListener('visibilitychange', keepScreenOn);
+
+        // ★ onDisconnect 예약은 끊길 때 한 번 쓰이고 사라집니다. 다시 연결될 때마다 새로 겁니다.
+        //   (휴대폰은 잠금·앱 전환·와이파이 전환으로 자주 끊깁니다)
+        onValue(ref(db, '.info/connected'), async (snap) => {
+            isConnected = snap.val() === true;
+            if (!currentRoom || !currentUser || isKicked) return;
+            if (!isConnected) {
+                if ($('game-section').style.display === 'block') showToast('📶 연결이 끊겼어요. 다시 연결하는 중…', 'warning');
+                return;
+            }
+            try {
+                await armPlayerDisconnect();
+                await beat();
+                if (currentMatchId && match?.status === 'playing') {
+                    await returnToMatch(currentMatchId);
+                    showToast('다시 연결되었어요.', 'light');
+                } else if ($('waiting-section').style.display === 'block') {
+                    await joinQueue();
+                }
+            } catch (e) { console.warn('재접속 처리 실패:', e); }
+        });
+
+        // =====================================================================
+        // 1. 방 입장  (빠른 입장 전용)
+        // =====================================================================
+        renderRoomEntrance('room-entrance-container', {
+            joinBtnText: "방 입장하기",
+            showGuestToggle: false,
+            studentsCollectionRef: studentsRef,   // 닉네임 이름표를 찾는 데만 씁니다
+
+            onJoin: async (code, nickname) => {
+                if (!isValidRtdbKey(nickname)) {
+                    return await customAlert('입장 실패', '닉네임에 사용할 수 없는 문자가 들어 있습니다.');
+                }
+                // ★ 방 노드를 통째로 읽지 않습니다 — 필요한 칸만
+                if (!(await room.exists(code, 'status'))) {
+                    return await customAlert('알림', '존재하지 않는 방 코드입니다.');
+                }
+                const modeSnap = await get(ref(db, `rooms/${code}/settings/playerMode`));
+                roomPlayerMode = modeSnap.val() === '3p' ? '3p' : '2p';
+
+                localSessionId = Date.now().toString() + Math.random().toString(36).slice(2, 6);
+                isKicked = false;
+
+                const myDevice = await getRoomDeviceTag(code);
+                let joined = false;
+
+                for (let i = 0; i < NICK_RETRY && !joined; i++) {
+                    const pRef = ref(db, `rooms/${code}/players/${nickname}`);
+                    const snap = await get(pRef);
+
+                    if (snap.exists()) {
+                        const p = snap.val();
+                        const gap = serverNow() - (typeof p.lastHeartbeat === 'number' ? p.lastHeartbeat : 0);
+                        const online = p.status && p.status !== 'offline' && gap < ONLINE_MS;
+                        const mine = !!p.deviceId && p.deviceId === myDevice;
+
+                        if (!mine) {
+                            if (online) { nickname = rerollRoomNickname(code, nickname); continue; }
+                            const ok = await customConfirm('내 기록이 맞나요?',
+                                `<b>${escapeHtml(nickname)}</b> 이름으로 남아 있는 전적이 있습니다.<br><br>` +
+                                `내가 다른 기기에서 쓰던 이름이면 <b>[확인]</b>을 눌러 이어받으세요.<br><br>` +
+                                `<b class="text-danger">처음 들어온 것이라면</b> [취소]를 누르세요.`);
+                            if (!ok) { nickname = rerollRoomNickname(code, nickname); continue; }
+                        }
+
+                        myScore = { wins: safeNumber(p.wins), losses: safeNumber(p.losses) };
+                        myBells = { success: safeNumber(p.bellSuccess), fail: safeNumber(p.bellFail) };
+                        lastOpponent = p.lastOpponent || null;
+                        await update(pRef, {
+                            status: 'online', lastHeartbeat: serverTimestamp(),
+                            sessionId: localSessionId, deviceId: myDevice
+                        });
+                    } else {
+                        myScore = { wins: 0, losses: 0 };
+                        myBells = { success: 0, fail: 0 };
+                        lastOpponent = null;
+                        await set(pRef, {
+                            ...myScore, bellSuccess: 0, bellFail: 0, cardsWonTotal: 0,
+                            nickname, status: 'online',
+                            lastHeartbeat: serverTimestamp(), joinedAt: serverTimestamp(),
+                            sessionId: localSessionId, deviceId: myDevice, currentMatch: null
+                        });
+                    }
+                    joined = true;
+                }
+                if (!joined) return await customAlert('입장 실패', '이름을 배정하지 못했습니다.<br>잠시 후 다시 시도해주세요.');
+
+                currentRoom = code;
+                currentUser = nickname;
+                rememberEntrance(code, nickname);
+
+                $('nav-room-info').textContent = `${code}번 방 (${nickname})`;
+                $('waiting-nickname').textContent = nickname;
+                $('waiting-mode').textContent = `${needCount()}인 대전 — ${needCount()}명이 모이면 시작합니다.`;
+
+                subscribeSession();
+                await startHeartbeat();
+                updateScoreUI();
+                enterWaitingRoom();
+            },
+
+            onAdminSuccess: () => {
+                isTeacher = true;
+                $('nav-room-info').textContent = '대시보드 (교사)';
+                showSection('admin-section');
+                loadRooms();
+            }
+        });
+
+        // =====================================================================
+        // 2. 세션 · 하트비트   ① ② 를 지우지 마세요
+        // =====================================================================
+        function subscribeSession() {
+            if (unsubMe) unsubMe();
+            unsubMe = onValue(playerRef(), (snap) => {
+                if (!currentRoom || isTeacher || isKicked) return;
+                if (!snap.exists()) {
+                    isKicked = true; cleanupAll();
+                    customAlert('안내', '방에서 나가게 되었습니다.').then(() => location.reload());
+                    return;
+                }
+                const d = snap.val();
+                if (d.sessionId && d.sessionId !== localSessionId) {
+                    isKicked = true; cleanupAll();
+                    customAlert('중복 접속', '다른 기기에서 같은 이름으로 접속하여<br>이 화면의 연결이 끊어졌습니다.')
+                        .then(() => location.reload());
+                }
+            });
+        }
+
+        async function startHeartbeat() {
+            if (heartbeatTimer) clearInterval(heartbeatTimer);
+            await armPlayerDisconnect();
+            keepScreenOn();
+            beat();
+            heartbeatTimer = setInterval(beat, HEARTBEAT_MS);
+            document.removeEventListener('visibilitychange', beat);
+            document.addEventListener('visibilitychange', beat);
+        }
+
+        async function armPlayerDisconnect() {
+            try {
+                await onDisconnect(playerRef()).update({ status: 'offline', currentMatch: null });
+            } catch (e) { }
+        }
+
+        // ① 트랜잭션 하트비트 — 이미 지워진 노드를 되살리지 않습니다.
+        async function beat() {
+            if (!currentRoom || !currentUser || isKicked) return;
+            try {
+                await runTransaction(playerRef(), (cur) => {
+                    if (cur === null) return;           // 삭제됨 → 부활 금지
+                    cur.lastHeartbeat = serverNow();
+                    cur.status = document.hidden ? 'away' : 'online';
+                    return cur;
+                });
+            } catch (e) { }
+
+            if ($('waiting-section').style.display === 'block') {
+                update(waitRef(), { alive: serverTimestamp(), visible: !document.hidden }).catch(() => { });
+            }
+        }
+
+        // ② 물러날 때 onDisconnect 예약을 반드시 취소합니다.
+        function cleanupAll() {
+            if (currentRoom && currentUser) {
+                try { onDisconnect(playerRef()).cancel(); } catch (e) { }
+                try { onDisconnect(waitRef()).cancel(); } catch (e) { }
+                if (currentMatchId) { try { onDisconnect(myAwayRef(currentMatchId)).cancel(); } catch (e) { } }
+            }
+            if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+            if (gameTimer) { clearInterval(gameTimer); gameTimer = null; }
+            [unsubMe, unsubWaiting, unsubMatchPtr, unsubMatch].forEach(u => { if (u) u(); });
+            unsubMe = unsubWaiting = unsubMatchPtr = unsubMatch = null;
+            document.removeEventListener('visibilitychange', beat);
+        }
+
+        function updateScoreUI() {
+            $('score-win').textContent = safeNumber(myScore.wins);
+            $('score-lose').textContent = safeNumber(myScore.losses);
+            $('score-bell-ok').textContent = safeNumber(myBells.success);
+            $('score-bell-fail').textContent = safeNumber(myBells.fail);
+        }
+
+        // =====================================================================
+        // 3. 대기실 · 매칭   ③ ④ 를 지우지 마세요
+        // =====================================================================
+        async function enterWaitingRoom() {
+            if (isKicked) return;
+            currentMatchId = null;
+            match = null;
+            if (unsubMatch) { unsubMatch(); unsubMatch = null; }
+            showSection('waiting-section');
+
+            await update(playerRef(), { currentMatch: null }).catch(() => { });
+            await joinQueue();
+
+            if (unsubMatchPtr) unsubMatchPtr();
+            unsubMatchPtr = onValue(ref(db, `rooms/${currentRoom}/players/${currentUser}/currentMatch`), async (snap) => {
+                const id = snap.val();
+                if (!id || id === currentMatchId || isKicked) return;
+                const m = await get(matchRef(id));
+                if (!m.exists() || m.val().status !== 'playing') return;
+                startMatch(id, m.val());
+            });
+
+            if (unsubWaiting) unsubWaiting();
+            unsubWaiting = onValue(ref(db, `rooms/${currentRoom}/waiting`), (snap) => {
+                waitersCache = snap.exists() ? snap.val() : {};
+                $('waiting-count').textContent = `대기 중: ${Object.keys(waitersCache).length}명 / 필요 ${needCount()}명`;
+                attemptMatch();
+            });
+        }
+
+        async function joinQueue() {
+            await set(waitRef(), {
+                ts: serverTimestamp(), alive: serverTimestamp(),
+                visible: !document.hidden, last: lastOpponent || null
+            });
+            onDisconnect(waitRef()).remove().catch(() => { });
+        }
+
+        // ④ 화면을 보고 있고(visible) 생존 신호가 신선한(alive) 사람만 활성 대기자입니다.
+        function isActiveWaiter(w) {
+            if (!w || w.visible !== true) return false;
+            const alive = typeof w.alive === 'number' ? w.alive : (w.ts || 0);
+            return (serverNow() - alive) < WAITER_STALE_MS;
+        }
+
+        async function attemptMatch() {
+            if (currentMatchId || isMatching || isKicked) return;
+            isMatching = true;
+            let lockHeld = false;
+            const lockRef = ref(db, `rooms/${currentRoom}/matchLock`);
+            try {
+                const w = waitersCache;
+                if (!w[currentUser]) return;
+
+                const active = Object.keys(w).filter(k => isActiveWaiter(w[k]))
+                    .sort((a, b) => (w[a].ts || 0) - (w[b].ts || 0));
+
+                // 리더 선출: 가장 오래 기다린 활성 대기자만 진행합니다.
+                if (active.length < needCount() || active[0] !== currentUser) return;
+
+                // 직전 상대를 되도록 피합니다.
+                const cands = active.slice(1);
+                const preferred = cands.filter(c => c !== lastOpponent && (w[c].last || null) !== currentUser);
+                const others = cands.filter(c => !preferred.includes(c));
+                const picked = [...shuffle(preferred), ...shuffle(others)].slice(0, needCount() - 1);
+                const selected = [currentUser, ...picked];
+
+                // ③ 매칭 잠금
+                const lock = await runTransaction(lockRef, (cur) => {
+                    const now = serverNow();
+                    if (cur && cur.until && cur.until > now) return;
+                    return { by: currentUser, until: now + MATCH_LOCK_MS };
+                });
+                if (!lock.committed) return;
+                lockHeld = true;
+
+                const fresh = (await get(ref(db, `rooms/${currentRoom}/waiting`))).val() || {};
+                if (!selected.every(n => fresh[n])) return;
+
+                const matchId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                const updates = {};
+                updates[`matches/${matchId}`] = {
+                    ...createMatchState(shuffle(selected), roomPlayerMode, serverNow()),
+                    createdAt: serverTimestamp()
+                };
+                selected.forEach(nick => {
+                    const rest = selected.filter(n => n !== nick);
+                    updates[`waiting/${nick}`] = null;
+                    updates[`players/${nick}/currentMatch`] = matchId;
+                    updates[`players/${nick}/currentOpponent`] = rest.join(', ');
+                    updates[`players/${nick}/lastOpponent`] = rest[0];
+                });
+                updates['matchLock'] = null;
+
+                await update(ref(db, `rooms/${currentRoom}`), updates);
+                lockHeld = false;
+            } catch (e) {
+                console.warn('매칭 실패:', e);
+            } finally {
+                isMatching = false;
+                if (lockHeld) { try { await set(lockRef, null); } catch (e) { } }
+            }
+        }
+
+        // =====================================================================
+        // 4. 대전
+        // =====================================================================
+        function startMatch(matchId, m) {
+            if (currentMatchId) return;
+            currentMatchId = matchId;
+            shownEventSeq = 0; bellLockUntil = 0; isFlipping = false; isRinging = false;
+
+            if (unsubWaiting) { unsubWaiting(); unsubWaiting = null; }
+            if (unsubMatchPtr) { unsubMatchPtr(); unsubMatchPtr = null; }
+            remove(waitRef()).catch(() => { });
+
+            const others = m.playerOrder.filter(n => n !== currentUser);
+            lastOpponent = others[0] || null;
+            $('my-name').textContent = currentUser;
+            $('my-card').dataset.value = '';
+            showToast('게임 시작! 합이 0이 되는 순간을 노리세요.', 'light');
+            showSection('game-section');
+
+            // ★ 끊겨도 바로 탈락·종료하지 않고 끊긴 시각만 남깁니다 (재접속 유예, 3인전 보호)
+            armAwayMark(matchId);
+            keepScreenOn();
+
+            unsubMatch = onValue(matchRef(matchId), (snap) => {
+                if (!snap.exists() || matchId !== currentMatchId) return;
+                match = normalizeMatch(snap.val());
+                if (!match.playerOrder.length) return;
+
+                if (match.status === 'finished') { endMatch(matchId, match); return; }
+
+                // 늦게 도착한 내 '끊김' 표시는 접속해 있으면 지웁니다
+                if (match.away?.[currentUser] && isConnected) returnToMatch(matchId).catch(() => { });
+                renderGame();
+                if (match.playerOrder.some(n => match.eliminated[n] && cardCount(match, n) > 0)) {
+                    changeMatch(matchId, cur => applyDropouts(cur, serverNow()));
+                }
+            });
+
+            if (gameTimer) clearInterval(gameTimer);
+            gameTimer = setInterval(tick, 250);
+        }
+
+        function armAwayMark(matchId) {
+            return onDisconnect(myAwayRef(matchId)).set(serverTimestamp()).catch(() => { });
+        }
+
+        async function returnToMatch(matchId) {
+            await armAwayMark(matchId);
+            await remove(myAwayRef(matchId));
+            // 끊기면서 지워진 내 대전 표시를 되돌립니다 (강퇴로 지워진 노드는 되살리지 않음)
+            await runTransaction(playerRef(), (cur) => {
+                if (cur === null) return;
+                cur.currentMatch = matchId;
+                return cur;
+            });
+        }
+
+        function changeMatch(matchId, updater) {
+            return runTransaction(matchRef(matchId), updater, { applyLocally: false })
+                .catch(e => { console.warn('경기 갱신 실패:', e); return { committed: false }; });
+        }
+
+        function endMatch(matchId, data) {
+            try { onDisconnect(myAwayRef(matchId)).cancel(); } catch (e) { }
+            if (gameTimer) { clearInterval(gameTimer); gameTimer = null; }
+            if (unsubMatch) { unsubMatch(); unsubMatch = null; }
+            renderGame();
+            settleMatch(matchId, data);
+
+            const reasons = { all_cards: '카드를 모두 차지했습니다', time_limit: '시간 종료', turn_limit: '턴 종료',
+                offline: '상대 연결 끊김', abandoned: '경기 취소' };
+            let text = '🤝 무승부', tone = 'secondary';
+            if (data.endReason === 'abandoned') text = '경기가 취소되었습니다';
+            else if (data.winner === currentUser) { text = '🏆 승리!'; tone = 'success'; }
+            else if (data.winner) { text = `${data.winner}의 승리`; tone = 'danger'; }
+            showToast(`${text} · ${reasons[data.endReason] || ''} (잠시 후 대기실로 이동)`, tone);
+            setTimeout(() => { if (currentMatchId === matchId) enterWaitingRoom(); }, RESULT_MS);
+        }
+
+        /** 끝난 경기의 승패를 정확히 한 번만 반영합니다 (statsApplied 선점). */
+        async function settleMatch(matchId, data) {
+            // 내 전적 화면은 서버 반영을 기다리지 않고 갱신합니다.
+            if (data.winner) {
+                if (data.winner === currentUser) myScore.wins += 1; else myScore.losses += 1;
+                updateScoreUI();
+            }
+            if (data.statsApplied) return;
+
+            let committed = false;
+            try {
+                const res = await runTransaction(
+                    ref(db, `rooms/${currentRoom}/matches/${matchId}/statsApplied`),
+                    (cur) => (cur === true ? undefined : true)
+                );
+                committed = res.committed;
+            } catch (e) { return; }
+            if (!committed) return;
+
+            const winner = data.playerOrder.includes(data.winner) ? data.winner : null;
+            for (const nick of data.playerOrder) {
+                try {
+                    const snap = await get(playerRef(nick));
+                    if (!snap.exists()) continue;          // 강퇴 등으로 이미 삭제됨
+                    const patch = {};
+                    // 이미 다음 경기에 들어간 학생의 정보는 건드리지 않습니다.
+                    const next = snap.val().currentMatch;
+                    if (!next || next === matchId) { patch.currentMatch = null; patch.currentOpponent = null; }
+                    if (winner) patch[nick === winner ? 'wins' : 'losses'] = increment(1);
+                    if (Object.keys(patch).length) await update(playerRef(nick), patch);
+                } catch (e) { console.warn('전적 반영 실패:', e); }
+            }
+        }
+
+        async function flipCard() {
+            if (!match || match.status !== 'playing' || isFlipping) return;
+            const nick = match.playerOrder[match.turnIndex];
+            const seq = match.turnSeq;
+            isFlipping = true;
+            await changeMatch(currentMatchId, cur => applyFlip(cur, nick, seq, serverNow()));
+            isFlipping = false;
+            if (match) renderGame();
+        }
+
+        async function ringBell() {
+            if (!match || match.status !== 'playing' || match.eliminated[currentUser]) return;
+            if (isRinging || serverNow() < bellLockUntil) return;
+            if (!canRing(match)) return showToast('모두가 카드를 1장 이상 펼쳐야 종을 칠 수 있어요.', 'secondary');
+
+            isRinging = true;
+            const seen = match.boardSeq;
+            const matchId = currentMatchId;
+            let outcome = null;
+            const res = await changeMatch(matchId, cur => {
+                const next = applyBell(cur, currentUser, seen, serverNow());
+                outcome = next ? next.lastEvent : null;
+                return next;
+            });
+            isRinging = false;
+
+            if (!res.committed || !outcome) return showToast('그 사이 판이 바뀌었어요. 다시 계산해 보세요!', 'secondary');
+
+            if (outcome.type === 'bell_success') {
+                myBells.success += 1;
+                update(playerRef(), { bellSuccess: increment(1), cardsWonTotal: increment(outcome.cardsWon) }).catch(() => { });
+            } else {
+                myBells.fail += 1;
+                bellLockUntil = serverNow() + BELL_LOCK_MS;
+                navigator.vibrate?.([120, 60, 120]);
+                const bell = $('btn-bell');
+                bell.classList.remove('bell-shake');
+                void bell.offsetWidth;
+                bell.classList.add('bell-shake');
+                update(playerRef(), { bellFail: increment(1) }).catch(() => { });
+            }
+            updateScoreUI();
+        }
+
+        /** 0.25초마다: 시계 · 버튼 상태 · 자동 뒤집기 · 시간 종료 */
+        function tick() {
+            if (!match || match.status !== 'playing') return;
+            if (!isConnected) return renderControls();
+            const now = serverNow();
+
+            const expired = match.playerOrder.some(n => n !== currentUser && !match.eliminated[n]
+                && match.away?.[n] && now - match.away[n] >= RECONNECT_GRACE_MS);
+            if (expired && !isAdvancing) {
+                isAdvancing = true;
+                changeMatch(currentMatchId, cur => applyAbsences(cur, currentUser, RECONNECT_GRACE_MS, serverNow()))
+                    .finally(() => { isAdvancing = false; });
+            }
+            const started = typeof match.createdAt === 'number' ? match.createdAt : now;
+
+            if (now - started >= MATCH_MS) {
+                changeMatch(currentMatchId, cur => (cur && cur.status === 'playing')
+                    ? finishByCount(normalizeMatch(cur), 'time_limit') : undefined);
+                return;
+            }
+            if (match.finalDeadline) {
+                if (now >= match.finalDeadline) {
+                    changeMatch(currentMatchId, cur => (cur && cur.status === 'playing' && cur.finalDeadline <= serverNow())
+                        ? finishByCount(normalizeMatch(cur), cur.turnSeq >= TURN_LIMIT ? 'turn_limit' : 'time_limit') : undefined);
+                }
+            } else {
+                const mine = match.playerOrder[match.turnIndex] === currentUser;
+                if (now - match.turnStartedAt >= TURN_MS + (mine ? 0 : TURN_GRACE_MS)) flipCard();
+            }
+            renderControls();
+        }
+
+        function cardClass(value) {
+            if (typeof value !== 'number') return 'play-card empty';
+            return `play-card ${value > 0 ? 'positive' : value < 0 ? 'negative' : 'zero'}`;
+        }
+        const cardText = (value) => (typeof value !== 'number' ? '' : value > 0 ? `+${value}` : String(value));
+
+        /** 값이나 더미 높이가 바뀌었을 때만 뒤집기 효과를 냅니다. */
+        function paintCard(el, value, key = value) {
+            const stamp = String(key ?? '');
+            const changed = el.dataset.value !== stamp;
+            el.dataset.value = stamp;
+            el.className = cardClass(value);
+            el.textContent = typeof value === 'number' ? cardText(value) : '카드 없음';
+            if (changed && typeof value === 'number') { void el.offsetWidth; el.classList.add('fresh'); }
+        }
+
+        function renderGame() {
+            if (!match) return;
+            const alive = survivorsOf(match);
+            const turnNick = match.playerOrder[match.turnIndex];
+            const playing = match.status === 'playing';
+
+            $('game-mode-badge').textContent = match.playerMode === '3p'
+                ? (match.useCenterCard ? '3인 → 2인 전환 · 중앙 카드' : '3인 대전')
+                : '2인 대전 · 중앙 카드';
+
+            const opponents = match.playerOrder.filter(n => n !== currentUser);
+            const area = $('opponent-area');
+            const signature = opponents.join('|');
+            if (area.dataset.players !== signature) {
+                area.dataset.players = signature;
+                area.innerHTML = opponents.map(() => `
+                    <div class="${opponents.length > 1 ? 'col-6' : 'col-8'}">
+                        <div class="seat">
+                            <div class="seat-name"></div>
+                            <div class="play-card empty"></div>
+                            <span class="badge bg-light text-dark border"></span>
+                            <span class="seat-away d-none">📶 재접속 대기</span>
+                            <div class="seat-out d-none">탈락</div>
+                        </div>
+                    </div>`).join('');
+            }
+            opponents.forEach((nick, i) => {
+                const seat = area.children[i].firstElementChild;
+                seat.querySelector('.seat-name').textContent = nick;
+                paintCard(seat.querySelector('.play-card'), topCard(match, nick), `${asList(match.piles[nick]).length}:${topCard(match, nick)}`);
+                seat.querySelector('.badge').textContent = `🃏 ${asList(match.decks[nick]).length}장`;
+                seat.querySelector('.seat-out').classList.toggle('d-none', !match.eliminated[nick]);
+                seat.querySelector('.seat-away').classList.toggle('d-none', !match.away?.[nick] || Boolean(match.eliminated[nick]));
+                seat.classList.toggle('current-turn', playing && !match.finalDeadline && nick === turnNick);
+            });
+
+            paintCard($('my-card'), topCard(match, currentUser), `${asList(match.piles[currentUser]).length}:${topCard(match, currentUser)}`);
+            $('my-deck-count').textContent = `🃏 ${asList(match.decks[currentUser]).length}장`;
+            $('my-out').classList.toggle('d-none', !match.eliminated[currentUser] || alive.length < 2);
+            $('my-seat').classList.toggle('current-turn', playing && !match.finalDeadline && turnNick === currentUser);
+
+            const center = $('center-area');
+            center.classList.toggle('d-none', !match.useCenterCard);
+            center.classList.toggle('d-flex', Boolean(match.useCenterCard));
+            if (match.useCenterCard) {
+                paintCard($('center-card'), match.centerCard);
+                const count = Math.min(safeNumber(match.noBellTurns), NO_BELL_LIMIT);
+                $('center-counter').textContent = `${NO_BELL_LIMIT - count} / ${NO_BELL_LIMIT}턴`;
+            }
+
+            announce(match.lastEvent);
+            renderControls();
+        }
+
+        function renderControls() {
+            if (!match) return;
+            const now = serverNow();
+            const playing = match.status === 'playing';
+            const out = Boolean(match.eliminated[currentUser]);
+            const turnNick = match.playerOrder[match.turnIndex];
+            const mine = playing && !match.finalDeadline && !out && turnNick === currentUser;
+            const left = Math.max(0, Math.ceil((match.turnStartedAt + TURN_MS - now) / 1000));
+
+            const flip = $('btn-flip');
+            flip.disabled = !mine || isFlipping || now - match.turnStartedAt < FLIP_DELAY_MS;
+            flip.textContent = mine ? `🃏 카드 뒤집기 (${left}초)` : '🃏 카드 뒤집기';
+
+            const locked = Math.ceil((bellLockUntil - now) / 1000);
+            const bell = $('btn-bell');
+            bell.disabled = !playing || out || locked > 0;
+            bell.textContent = locked > 0 ? `⏳ ${locked}초 뒤에 다시` : '🔔 할리갈리! (합 = 0)';
+
+            $('turn-badge').textContent = !playing ? '경기 종료'
+                : match.finalDeadline ? `마지막 기회 ${Math.max(0, Math.ceil((match.finalDeadline - now) / 1000))}초`
+                    : turnNick === currentUser ? '내 차례' : `${turnNick} 차례`;
+
+            const started = typeof match.createdAt === 'number' ? match.createdAt : now;
+            const remain = Math.max(0, Math.ceil((started + MATCH_MS - now) / 1000));
+            $('game-clock').textContent =
+                `⏱ ${Math.floor(remain / 60)}:${String(remain % 60).padStart(2, '0')} · ${safeNumber(match.turnSeq)}/${TURN_LIMIT}턴`;
+
+            $('btn-abandon-match').classList.toggle('d-none',
+                !playing || Boolean(match.finalDeadline) || now - match.turnStartedAt < STALE_MATCH_MS);
+        }
+
+        function showToast(text, tone) {
+            const toast = $('event-toast');
+            toast.className = `alert alert-${tone} border py-1 px-2 mb-2`;
+            toast.textContent = text;
+        }
+
+        function announce(e) {
+            if (!e || e.seq === shownEventSeq) return;
+            shownEventSeq = e.seq;
+            const who = e.by === currentUser ? '내가' : `${e.by}님이`;
+            const sumText = cardText(safeNumber(e.sum));
+            if (e.type === 'bell_success') showToast(`🎉 ${who} 합 0 성공! (+${safeNumber(e.cardsWon)}장)`, 'success');
+            else if (e.type === 'bell_fail') showToast(`앗! ${who} 헛종 — 합은 ${sumText} (${safeNumber(e.cardsGiven)}장 패널티)`, 'danger');
+            else if (e.type === 'center_reroll') showToast(`🔄 10턴 동안 종이 없어 중앙 카드 교체: ${cardText(safeNumber(e.newCard))}`, 'info');
+            else if (e.type === 'player_left') showToast(`${e.by}님이 나갔습니다. 남은 사람끼리 계속합니다.`, 'warning');
+            else showToast('합이 0인지 계산해 보세요.', 'light');
+        }
+
+        $('btn-flip').addEventListener('click', flipCard);
+        $('btn-bell').addEventListener('click', ringBell);
+
+        $('btn-abandon-match').addEventListener('click', async () => {
+            if (!currentMatchId) return;
+            const matchId = currentMatchId;
+            const ok = await customConfirm('매칭 취소',
+                '이 경기를 취소하고 다른 상대를 찾을까요?<br>승패는 기록되지 않습니다.');
+            if (!ok) return;
+            await changeMatch(matchId, cur => (cur && cur.status === 'playing')
+                ? finishState(cur, null, 'abandoned') : undefined);
+        });
+
+        // =====================================================================
+        // 5. 교사 대시보드
+        // =====================================================================
+        let unsubAdminPlayers = null, unsubAdminMatches = null, adminTimer = null;
+        let adminPlayers = {}, adminMatches = {}, adminRoom = '';
+
+        const roomLabel = (code, r) =>
+            `[${r?.playerMode === '3p' ? '3인' : '2인'}] ${code}${r?.memo ? ` | ${r.memo}` : ''}`;
+
+        async function loadRooms() { await room.loadRooms($('admin-room-select'), roomLabel, ['playerMode']); }
+        window.addEventListener('teacherAuthChanged', () => { if (isTeacher) loadRooms(); });
+
+        function chooseMode() {
+            return new Promise(resolve => {
+                const el = $('mode-modal');
+                const modal = bootstrap.Modal.getOrCreateInstance(el);
+                let picked = null;
+                el.querySelectorAll('[data-mode]').forEach(btn => {
+                    btn.onclick = () => { picked = btn.dataset.mode; modal.hide(); };
+                });
+                el.addEventListener('hidden.bs.modal', () => resolve(picked), { once: true });
+                modal.show();
+            });
+        }
+
+        $('btn-create-room')?.addEventListener('click', async () => {
+            const playerMode = await chooseMode();
+            if (!playerMode) return;
+            const memoInput = await customPrompt("방 메모 입력", "이 방을 구분할 메모를 입력하세요 (예: 1학년 2반)<br><span class='text-muted small'>빈칸으로 두면 메모 없이 생성됩니다.</span>");
+            if (memoInput === null) return;
+            const memo = String(memoInput).trim().slice(0, 40);
+
+            const btn = $('btn-create-room');
+            btn.disabled = true;
+            try {
+                const code = await room.newCode('status');
+                if (!code) return await customAlert('오류', '방 코드를 만들지 못했습니다.');
+
+                await room.createRoom(code, { status: 'playing', settings: { playerMode } }, { memo, playerMode });
+
+                await customAlert('생성 완료',
+                    `방 코드: [ <b class="text-primary fs-3">${escapeHtml(code)}</b> ] (${playerMode === '3p' ? '3인' : '2인'} 대전)` +
+                    (memo ? `<br>메모: <strong>${escapeHtml(memo)}</strong>` : '') +
+                    `<br><span class="text-muted small">학생은 이 코드만 입력하면 바로 시작합니다.</span>`);
+                await loadRooms();
+                $('admin-room-select').value = code;
+                $('admin-room-select').dispatchEvent(new Event('change'));
+            } catch (e) {
+                console.error(e);
+                await customAlert('오류', '방을 만들지 못했습니다.<br>교사 권한 동기화와 보안 규칙을 확인해주세요.');
+            } finally { btn.disabled = false; }
+        });
+
+        bindDeleteRoomButton($('btn-delete-room'), {
+            getCode: () => $('admin-room-select')?.value,
+            canDelete: (code) => room.canDelete(code),
+            doDelete: async (code) => {
+                stopAdminSubs();
+                await room.deleteRoom(code);
+                const snap = await getDocs(nicknamesRef(code));
+                await Promise.all(snap.docs.map(d => deleteDoc(d.ref)));
+            },
+            onDone: async () => { resetAdmin(); await loadRooms(); }
+        });
+
+        function stopAdminSubs() {
+            if (unsubAdminPlayers) { unsubAdminPlayers(); unsubAdminPlayers = null; }
+            if (unsubAdminMatches) { unsubAdminMatches(); unsubAdminMatches = null; }
+            if (adminTimer) { clearInterval(adminTimer); adminTimer = null; }
+        }
+
+        function resetAdmin() {
+            adminRoom = ''; adminPlayers = {}; adminMatches = {};
+            $('admin-players-tbody').innerHTML = '<tr><td colspan="10" class="py-4 text-muted">방을 선택해주세요.</td></tr>';
+            $('admin-matches-tbody').innerHTML = '<tr><td colspan="3" class="py-4 text-muted">방을 선택해주세요.</td></tr>';
+            $('admin-player-count').textContent = '0명 접속';
+            $('admin-room-player-mode').classList.add('d-none');
+            ['stat-match', 'stat-accuracy', 'stat-bells', 'stat-wins'].forEach(id => { $(id).textContent = '-'; });
+            const sel = $('admin-room-select');
+            if (sel) sel.value = '';
+        }
+
+        $('admin-room-select')?.addEventListener('change', async (e) => {
+            stopAdminSubs();
+            const code = e.target.value;
+            if (!code) { resetAdmin(); return; }
+            adminRoom = code;
+            adminPlayers = {}; adminMatches = {};
+
+            const mode = (await get(ref(db, `rooms/${code}/settings/playerMode`))).val();
+            if (adminRoom !== code) return;        // 그 사이 다른 방을 고름
+            stopAdminSubs();
+            const badge = $('admin-room-player-mode');
+            badge.className = `badge fs-6 ${mode === '3p' ? 'bg-success' : 'bg-primary'}`;
+            badge.textContent = mode === '3p' ? '👥 3인 대전 (세 사람의 카드)' : '👥 2인 대전 (중앙 카드)';
+
+            unsubAdminPlayers = onValue(ref(db, `rooms/${code}/players`), (snap) => {
+                adminPlayers = snap.exists() ? snap.val() : {};
+                renderAdmin();
+            });
+            unsubAdminMatches = onValue(ref(db, `rooms/${code}/matches`), (snap) => {
+                adminMatches = snap.exists() ? snap.val() : {};
+                renderAdmin();
+            });
+            adminTimer = setInterval(renderAdmin, 5000);
+        });
+
+        const percent = (ok, fail) => (ok + fail ? `${Math.round(ok / (ok + fail) * 100)}%` : '-');
+
+        function renderAdmin() {
+            const now = serverNow();
+            const list = Object.entries(adminPlayers);
+            const online = list.filter(([, p]) => heartbeatStatus(p, { now }).key === 'online').length;
+            $('admin-player-count').textContent = `${online}명 접속`;
+
+            const total = (field) => list.reduce((sum, [, p]) => sum + safeNumber(p[field]), 0);
+            const matches = Object.values(adminMatches);
+            const playing = matches.filter(m => m.status === 'playing').length;
+            const finished = matches.filter(m => m.status === 'finished').length;
+            $('stat-match').textContent = `${list.length}명 · 진행 ${playing} / 종료 ${finished}`;
+            $('stat-accuracy').textContent = percent(total('bellSuccess'), total('bellFail'));
+            $('stat-bells').textContent = `${total('bellSuccess')} / ${total('bellFail')}`;
+            $('stat-wins').textContent = list.length ? (total('wins') / list.length).toFixed(1) : '-';
+
+            renderAdminMatches(matches);
+
+            if (list.length === 0) {
+                $('admin-players-tbody').innerHTML = '<tr><td colspan="10" class="py-4 text-muted">아직 참여한 학생이 없습니다.</td></tr>';
+                return;
+            }
+
+            $('admin-players-tbody').innerHTML = list
+                .sort((a, b) => (a[1].joinedAt ?? Infinity) - (b[1].joinedAt ?? Infinity))
+                .map(([id, p]) => {
+                    const nick = p.nickname || id;
+                    const isOnline = heartbeatStatus(p, { now }).key === 'online';
+                    const current = p.currentMatch ? adminMatches[p.currentMatch] : null;
+                    const doing = current?.status === 'playing'
+                        ? `<span class="text-primary fw-bold">${safeNumber(current.playerCount)}인 대전중</span>`
+                        : '<span class="text-muted">대기 중</span>';
+                    const ok = safeNumber(p.bellSuccess), fail = safeNumber(p.bellFail);
+                    return `<tr>
+                        <td>${statusBadge(p, { now })}</td>
+                        <td class="fw-bold">${escapeHtml(nick)}</td>
+                        <td>${doing}</td>
+                        <td class="text-success fw-bold">${safeNumber(p.wins)}</td>
+                        <td class="text-danger fw-bold">${safeNumber(p.losses)}</td>
+                        <td>${ok}</td>
+                        <td>${fail}</td>
+                        <td class="fw-bold">${percent(ok, fail)}</td>
+                        <td>${safeNumber(p.cardsWonTotal)}</td>
+                        <td>${isOnline ? '-' : `<button class="btn btn-outline-danger btn-sm btn-kick" data-id="${escapeHtml(id)}">강퇴</button>`}</td>
+                    </tr>`;
+                }).join('');
+
+            $('admin-players-tbody').querySelectorAll('.btn-kick').forEach(btn => {
+                btn.onclick = async () => {
+                    const id = btn.dataset.id;
+                    if (!await customConfirm('강퇴', `${escapeHtml(id)} 학생을 강퇴할까요?`)) return;
+                    await remove(ref(db, `rooms/${adminRoom}/waiting/${id}`)).catch(() => { });
+                    await remove(ref(db, `rooms/${adminRoom}/players/${id}`));
+                };
+            });
+        }
+
+        function renderAdminMatches(matches) {
+            const rows = matches.filter(m => m.playerOrder)
+                .sort((a, b) => (a.status === 'playing' ? 0 : 1) - (b.status === 'playing' ? 0 : 1)
+                    || safeNumber(b.createdAt) - safeNumber(a.createdAt))
+                .slice(0, 30);
+            if (!rows.length) {
+                $('admin-matches-tbody').innerHTML = '<tr><td colspan="3" class="py-4 text-muted">아직 대전이 없습니다.</td></tr>';
+                return;
+            }
+            const reasons = { all_cards: '전부 획득', time_limit: '시간 종료', turn_limit: '턴 종료', offline: '이탈 승', abandoned: '경기 취소' };
+            $('admin-matches-tbody').innerHTML = rows.map(raw => {
+                const m = normalizeMatch(structuredClone(raw));
+                const mode = m.playerMode === '3p' ? (m.useCenterCard ? '3인 → 2인전환' : '3인') : '2인';
+                const players = m.playerOrder.map(n =>
+                    `${escapeHtml(n)} (${m.eliminated[n] ? '탈락' : `${cardCount(m, n)}장`})`).join(' <span class="text-muted">vs</span> ');
+                let state;
+                if (m.status === 'playing') {
+                    state = `<span class="badge bg-warning text-dark">진행 중</span> 차례: ${escapeHtml(m.playerOrder[m.turnIndex] || '-')}` +
+                        (m.useCenterCard ? ` · 중앙 ${cardText(safeNumber(m.centerCard))} · 무종 ${safeNumber(m.noBellTurns)}/${NO_BELL_LIMIT}턴` : '');
+                } else {
+                    state = `<span class="badge bg-secondary">종료</span> ${m.winner ? `🏆 ${escapeHtml(m.winner)}` : '무승부'} · ${escapeHtml(reasons[m.endReason] || '-')}`;
+                }
+                return `<tr><td><span class="badge bg-light text-dark border">${mode}</span></td><td>${players}</td><td>${state}</td></tr>`;
+            }).join('');
+        }
+    </script>
+</body>
+
+</html>
