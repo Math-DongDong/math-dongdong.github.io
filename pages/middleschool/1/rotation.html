@@ -73,6 +73,7 @@
             width: 100%;
             height: 100%;
             display: block;
+            touch-action: none;
         }
 
         /* 컨트롤 패널 둥근 테두리 및 텍스트 정렬 */
@@ -123,13 +124,15 @@
             <div class="col-lg-4">
                 <div class="settings-panel d-flex flex-column justify-content-between">
                     <div>
-                        <h5 class="fw-bold mb-3 text-dark d-flex align-items-center gap-2">
-                            <i class="bi bi-sliders"></i> 시뮬레이터 제어
-                        </h5>
-                        <p class="text-secondary small mb-2">
-                            회전축(빨간 점선) 오른쪽에 좌표를 클릭하여 평면도형을 그립니다. 
-                            <strong>[선분]과 [원의 일부]를 조합하거나, [원]을 독립적으로 그릴 수 있습니다.</strong>
-                        </p>
+                        <!-- 회전체 불러오기 -->
+                        <div class="mb-4">
+                            <label class="fw-bold mb-2 text-secondary"><i class="bi bi-box-seam"></i> 회전체 불러오기</label>
+                            <div class="d-flex gap-2" role="group" aria-label="회전체 불러오기">
+                                <button type="button" class="btn btn-outline-dark flex-fill fw-bold preset-btn" data-preset="cylinder">원기둥</button>
+                                <button type="button" class="btn btn-outline-dark flex-fill fw-bold preset-btn" data-preset="cone">원뿔</button>
+                                <button type="button" class="btn btn-outline-dark flex-fill fw-bold preset-btn" data-preset="frustum">원뿔대</button>
+                            </div>
+                        </div>
 
                         <!-- 그리기 도구 선택 (선분 / 원의 일부) -->
                         <div class="mb-4">
@@ -153,7 +156,7 @@
                         </div>
 
                         <!-- 버튼 컨트롤러 -->
-                        <div class="d-flex gap-2 mb-2">
+                        <div class="d-flex gap-2 mb-3">
                             <button id="revolveButton" class="btn btn-danger btn-lg flex-fill fw-bold shadow-sm" style="background-color: #ff4b4b; border-color: #ff4b4b;" disabled>
                                 <i class="bi bi-arrow-repeat"></i> 회전체 생성
                             </button>
@@ -505,7 +508,7 @@
                     ctx.save();
                     ctx.fillStyle = '#2563eb';
                     ctx.font = 'bold 13px Pretendard';
-                    ctx.fillText('마우스를 이동하여 곡률을 조절 후 클릭 (확정)', currentMousePos.x + 15, currentMousePos.y + 15);
+                    ctx.fillText('이동(드래그)으로 곡률 조절 후 클릭(터치 해제)으로 확정', currentMousePos.x + 15, currentMousePos.y + 15);
                     ctx.restore();
                 } else {
                     // 마우스를 클릭하기 전 예비 가이드라인
@@ -547,10 +550,9 @@
         
         function handleCanvasClick(event) {
             if (isShapeClosed) return;
-            const rect = drawingCanvas.getBoundingClientRect();
-            const mouseX = event.clientX - rect.left;
-            const mouseY = event.clientY - rect.top;
-            const pos = { x: mouseX, y: mouseY };
+            const pos = getCanvasPos(event);
+            const mouseX = pos.x;
+            const mouseY = pos.y;
 
             const centerX = drawingCanvas.width / 2;
             const offsetX = mouseX - centerX;
@@ -763,13 +765,13 @@
             threeApp.renderer.render(threeApp.scene, threeApp.camera);
         }
 
-        revolveButton.addEventListener('click', () => {
+        function start3DView(immediateComplete = false) {
             if (!isShapeClosed) return;
             revolveButton.disabled = true;
-            resetButton.textContent = "초기화";
-            isGenerating = true;
-            currentAngle = 0.01;
-            
+            resetButton.innerHTML = '<i class="bi bi-arrow-counterclockwise"></i> 초기화';
+            isGenerating = !immediateComplete;
+            currentAngle = immediateComplete ? Math.PI * 2 : 0.01;
+
             // 그리기 옵션 잠금
             modeLine.disabled = true;
             modeArc.disabled = true;
@@ -778,11 +780,20 @@
             drawingCanvas.style.display = 'none';
             threeCanvas.style.display = 'block';
             threeApp = init3D();
-            threeApp.lathe.children[0].material.depthWrite = false;
-            animate();
-        });
 
-        resetButton.addEventListener('click', () => {
+            if (immediateComplete) {
+                clippingControlsUI.style.display = 'flex';
+                threeApp.controls.enabled = true;
+                threeApp.lathe.children[0].material.depthWrite = true;
+            } else {
+                threeApp.lathe.children[0].material.depthWrite = false;
+            }
+            animate();
+        }
+
+        revolveButton.addEventListener('click', () => start3DView(false));
+
+        function resetSimulatorState() {
             if (animationFrameId) cancelAnimationFrame(animationFrameId);
             points = []; isShapeClosed = false; closingType = 'line'; closingP3 = null; threeApp = null; animationFrameId = null;
             isGenerating = false; currentAngle = 0;
@@ -791,7 +802,7 @@
             threeCanvas.style.display = 'none';
             drawingCanvas.style.display = 'block';
             clippingControlsUI.style.display = 'none';
-            
+
             // 그리기 모드 복구 및 활성화
             modeLine.disabled = false;
             modeArc.disabled = false;
@@ -808,13 +819,83 @@
             clipHorizontalSlider.disabled = true;
             clipHorizontalSlider.value = 0;
             horizontalPlane.constant = 0;
+        }
+
+        function loadPresetShape(presetType) {
+            resetSimulatorState();
+
+            const centerX = drawingCanvas.width / 2;
+            const centerY = Math.round((drawingCanvas.height / 2) / GRID_SIZE) * GRID_SIZE;
+            const halfHeight = GRID_SIZE * 5;
+            const topY = centerY - halfHeight;
+            const bottomY = centerY + halfHeight;
+
+            const presetVertices = {
+                cylinder: [
+                    { x: centerX, y: topY, type: 'start' },
+                    { x: centerX + GRID_SIZE * 5, y: topY, type: 'line' },
+                    { x: centerX + GRID_SIZE * 5, y: bottomY, type: 'line' },
+                    { x: centerX, y: bottomY, type: 'line' }
+                ],
+                cone: [
+                    { x: centerX, y: topY, type: 'start' },
+                    { x: centerX + GRID_SIZE * 5, y: bottomY, type: 'line' },
+                    { x: centerX, y: bottomY, type: 'line' }
+                ],
+                frustum: [
+                    { x: centerX, y: topY, type: 'start' },
+                    { x: centerX + GRID_SIZE * 3, y: topY, type: 'line' },
+                    { x: centerX + GRID_SIZE * 6, y: bottomY, type: 'line' },
+                    { x: centerX, y: bottomY, type: 'line' }
+                ]
+            };
+
+            const vertices = presetVertices[presetType];
+            if (!vertices) return;
+
+            points = vertices;
+            isShapeClosed = true;
+            closingType = 'line';
+            start3DView(true);
+        }
+
+        resetButton.addEventListener('click', resetSimulatorState);
+
+        document.querySelectorAll('.preset-btn').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                loadPresetShape(btn.dataset.preset);
+            });
         });
 
-        drawingCanvas.addEventListener('click', handleCanvasClick);
+        let activePointerId = null;
 
-        drawingCanvas.addEventListener('mousemove', (e) => {
+        drawingCanvas.addEventListener('pointerdown', (e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            activePointerId = e.pointerId;
+            try { drawingCanvas.setPointerCapture(e.pointerId); } catch (_) {}
             currentMousePos = getCanvasPos(e);
             draw2DShape();
+        });
+
+        drawingCanvas.addEventListener('pointermove', (e) => {
+            if (activePointerId !== null && e.pointerId !== activePointerId) return;
+            currentMousePos = getCanvasPos(e);
+            draw2DShape();
+        });
+
+        drawingCanvas.addEventListener('pointerup', (e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            if (activePointerId !== null && e.pointerId !== activePointerId) return;
+            activePointerId = null;
+            try { drawingCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+            currentMousePos = getCanvasPos(e);
+            handleCanvasClick(e);
+        });
+
+        drawingCanvas.addEventListener('pointercancel', (e) => {
+            if (e.pointerId === activePointerId) {
+                activePointerId = null;
+            }
         });
 
         clippingControlsUI.addEventListener('change', (e) => {
