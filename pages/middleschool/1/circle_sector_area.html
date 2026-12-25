@@ -45,30 +45,32 @@
             margin-bottom: 0;
         }
 
-        /* ===== 캔버스 영역 ===== */
-        #canvas-wrapper {
+        /* ===== 통합 시뮬레이터 패널 ===== */
+        .simulator-panel {
+            border: 1px solid #e2e8f0;
+            border-radius: 16px;
+            padding: 20px;
+            background: #ffffff;
+        }
+
+        .controls-area {
+            padding-bottom: 16px;
+            margin-bottom: 16px;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        .canvas-wrapper {
             position: relative;
             width: 100%;
             aspect-ratio: 4 / 3;
-            border: 1px solid #e2e8f0;
-            border-radius: 16px;
             overflow: hidden;
             background: #ffffff;
         }
 
-        #sceneCanvas {
+        .scene-canvas {
             width: 100%;
             height: 100%;
             display: block;
-        }
-
-        /* ===== 제어 패널 ===== */
-        .settings-panel {
-            border: 1px solid #e2e8f0;
-            border-radius: 16px;
-            padding: 20px;
-            height: 100%;
-            background: #ffffff;
         }
 
         .slider-label {
@@ -97,42 +99,53 @@
             <p>부채꼴을 똑같은 조각으로 쪼갠 뒤 엇갈려 붙여 보고, 어떤 도형에 가까워지는지 관찰해 보세요.</p>
         </div>
 
-        <section class="row g-4">
-            <!-- 1. 2D 시각화 캔버스 (좌측) -->
-            <div class="col-lg-8">
-                <div id="canvas-wrapper">
-                    <canvas id="sceneCanvas"></canvas>
-                </div>
-            </div>
-
-            <!-- 2. 제어 컨트롤러 패널 (우측) -->
-            <div class="col-lg-4">
-                <div class="settings-panel d-flex flex-column">
-                    <h5 class="fw-bold mb-3 text-dark d-flex align-items-center gap-2">
-                        <i class="bi bi-sliders"></i> 시뮬레이터 제어
-                    </h5>
-
+        <!-- 통합 시뮬레이터 영역 -->
+        <section class="simulator-panel">
+            <!-- 상단 1행: 시뮬레이터 제어 영역 -->
+            <div class="controls-area">
+                <h5 class="fw-bold mb-3 text-dark d-flex align-items-center gap-2">
+                    <i class="bi bi-sliders"></i> 시뮬레이터 제어
+                </h5>
+                <div class="row g-3 align-items-center">
                     <!-- 중심각 -->
-                    <div class="mb-4">
+                    <div class="col-md-4">
                         <div class="slider-label">
                             <span>중심각의 크기</span>
                             <span><span class="slider-value" id="angleValue">360</span>°</span>
                         </div>
-                        <input type="range" class="form-range" id="angleSlider" min="10" max="360" step="5" value="360">
+                        <input type="range" class="form-range mb-0" id="angleSlider" min="10" max="360" step="5" value="360">
                     </div>
 
                     <!-- 분할 개수 -->
-                    <div class="mb-4">
+                    <div class="col-md-4">
                         <div class="slider-label">
                             <span>쪼개는 조각의 개수</span>
                             <span><span class="slider-value" id="piecesValue">12</span> 개</span>
                         </div>
-                        <input type="range" class="form-range" id="piecesSlider" min="2" max="120" step="2" value="12">
+                        <input type="range" class="form-range mb-0" id="piecesSlider" min="2" max="120" step="2" value="12">
                     </div>
 
-                    <button type="button" class="btn btn-primary w-100 fw-bold py-2" id="rearrangeButton">
-                        <i class="bi bi-play-fill"></i> 재배열 하기
-                    </button>
+                    <!-- 재배열 버튼 -->
+                    <div class="col-md-4">
+                        <button type="button" class="btn btn-primary w-100 fw-bold py-2" id="rearrangeButton">
+                            <i class="bi bi-play-fill"></i> 재배열 하기
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 하단 2열: 좌(쪼개기 전) / 우(재배열 후) 비교 영역 -->
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <div class="canvas-wrapper" id="left-canvas-wrapper">
+                        <canvas class="scene-canvas" id="leftCanvas"></canvas>
+                    </div>
+                </div>
+
+                <div class="col-md-6">
+                    <div class="canvas-wrapper" id="right-canvas-wrapper">
+                        <canvas class="scene-canvas" id="rightCanvas"></canvas>
+                    </div>
                 </div>
             </div>
         </section>
@@ -156,49 +169,59 @@
         const PIECE_COLOR_UP = 0x3b82f6;   // 짝수 번째 조각(재배열 시 호가 위쪽)
         const PIECE_COLOR_DOWN = 0xf97316; // 홀수 번째 조각(재배열 시 호가 아래쪽)
 
-        const canvas = document.getElementById('sceneCanvas');
-        const wrapper = document.getElementById('canvas-wrapper');
         const rearrangeButton = document.getElementById('rearrangeButton');
 
-        let scene, camera, renderer, pieceGroup;
         let viewWidth = 8;   // 화면에 담아야 하는 가로 크기(월드 단위)
         let viewHeight = 6;  // 화면에 담아야 하는 세로 크기(월드 단위)
 
-        // ===== 2D 장면 초기화 =====
-        function initScene() {
-            scene = new THREE.Scene();
+        // ===== 2D 뷰포트 생성 헬퍼 =====
+        function createViewport(canvasId, wrapperId) {
+            const canvas = document.getElementById(canvasId);
+            const wrapper = document.getElementById(wrapperId);
+            const scene = new THREE.Scene();
             scene.background = new THREE.Color(0xffffff);
 
-            camera = new THREE.OrthographicCamera(-4, 4, 3, -3, 0.1, 100);
+            const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, 0.1, 100);
             camera.position.set(0, 0, 10);
 
-            renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+            const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
             renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
-            pieceGroup = new THREE.Group();
+            const pieceGroup = new THREE.Group();
             scene.add(pieceGroup);
 
-            resizeRenderer();
-            window.addEventListener('resize', resizeRenderer);
+            return { wrapper, scene, camera, renderer, pieceGroup };
         }
 
-        function resizeRenderer() {
-            const width = wrapper.clientWidth;
-            const height = wrapper.clientHeight;
-            if (width === 0 || height === 0) return;
-            renderer.setSize(width, height, false);
-            updateCameraFrustum();
+        const leftView = createViewport('leftCanvas', 'left-canvas-wrapper');
+        const rightView = createViewport('rightCanvas', 'right-canvas-wrapper');
+        const viewports = [leftView, rightView];
+
+        // ===== 2D 장면 초기화 =====
+        function initScene() {
+            resizeAllRenderers();
+            window.addEventListener('resize', resizeAllRenderers);
+        }
+
+        function resizeAllRenderers() {
+            viewports.forEach(function (vp) {
+                const width = vp.wrapper.clientWidth;
+                const height = vp.wrapper.clientHeight;
+                if (width === 0 || height === 0) return;
+                vp.renderer.setSize(width, height, false);
+                updateCameraFrustum(vp);
+            });
         }
 
         // 도형 전체가 화면에 들어오도록 직교 카메라 범위 조정
-        function updateCameraFrustum() {
-            const aspect = wrapper.clientWidth / Math.max(wrapper.clientHeight, 1);
+        function updateCameraFrustum(vp) {
+            const aspect = vp.wrapper.clientWidth / Math.max(vp.wrapper.clientHeight, 1);
             const halfHeight = Math.max(viewHeight / 2, (viewWidth / 2) / aspect);
-            camera.top = halfHeight;
-            camera.bottom = -halfHeight;
-            camera.left = -halfHeight * aspect;
-            camera.right = halfHeight * aspect;
-            camera.updateProjectionMatrix();
+            vp.camera.top = halfHeight;
+            vp.camera.bottom = -halfHeight;
+            vp.camera.left = -halfHeight * aspect;
+            vp.camera.right = halfHeight * aspect;
+            vp.camera.updateProjectionMatrix();
         }
 
         // ===== 부채꼴 한 조각의 평면 형상 생성 =====
@@ -219,16 +242,52 @@
         }
 
         // ===== 조각 전체 재생성 =====
-        function buildPieces() {
-            while (pieceGroup.children.length > 0) {
-                const child = pieceGroup.children[0];
-                pieceGroup.remove(child);
+        function populateGroup(group, pieceCount, totalAngle, pieceAngle, halfChord, pieceHeight, startAngle, sectorCenterY) {
+            while (group.children.length > 0) {
+                const child = group.children[0];
+                group.remove(child);
                 child.traverse(function (obj) {
                     if (obj.geometry) obj.geometry.dispose();
                     if (obj.material) obj.material.dispose();
                 });
             }
 
+            const geometry = new THREE.ShapeGeometry(createPieceShape(pieceAngle), ARC_SEGMENTS);
+            // 조각 각도가 작을 때 중심점에서 흰색 1px 테두리가 겹쳐 비어 보이는 현상을 막기 위해 18° 이상일 때만 테두리 표시
+            const pieceAngleDeg = pieceAngle * 180 / Math.PI;
+            const showBorder = pieceAngleDeg >= 18;
+            const edgeGeometry = showBorder ? new THREE.EdgesGeometry(geometry) : null;
+            const edgeMaterial = showBorder ? new THREE.LineBasicMaterial({ color: 0xffffff }) : null;
+
+            for (let i = 0; i < pieceCount; i++) {
+                // 재배열 후 윗변(파랑)과 아랫변(주황)의 호 길이가 각각 원둘레의 절반임을 보이도록 두 색으로 구분
+                const material = new THREE.MeshBasicMaterial({
+                    color: (i % 2 === 0) ? PIECE_COLOR_UP : PIECE_COLOR_DOWN
+                });
+                const mesh = new THREE.Mesh(geometry, material);
+
+                // 조각 테두리 선
+                if (edgeGeometry && edgeMaterial) {
+                    mesh.add(new THREE.LineSegments(edgeGeometry, edgeMaterial));
+                }
+
+                const startRotation = (startAngle + (i + 0.5) * pieceAngle) - Math.PI / 2;
+                const isUpward = (i % 2 === 0);
+
+                mesh.userData.startPosition = new THREE.Vector3(0, -sectorCenterY, 0);
+                mesh.userData.endPosition = new THREE.Vector3(
+                    i * halfChord - (pieceCount - 1) * halfChord / 2,
+                    (isUpward ? 0 : pieceHeight) - pieceHeight / 2,
+                    0
+                );
+                mesh.userData.startRotation = startRotation;
+                mesh.userData.endRotation = isUpward ? 0 : nearestFlipRotation(startRotation);
+
+                group.add(mesh);
+            }
+        }
+
+        function buildPieces() {
             const pieceCount = state.pieces;
             const totalAngle = state.angle * Math.PI / 180;
             const pieceAngle = totalAngle / pieceCount;
@@ -246,53 +305,36 @@
                 : WORLD_RADIUS * Math.sin(halfTotalAngle);
             const sectorCenterY = (sectorTop + sectorBottom) / 2;
 
-            const geometry = new THREE.ShapeGeometry(createPieceShape(pieceAngle), ARC_SEGMENTS);
-            const edgeGeometry = new THREE.EdgesGeometry(geometry);
-
-            for (let i = 0; i < pieceCount; i++) {
-                // 재배열 후 윗변(파랑)과 아랫변(주황)의 호 길이가 각각 원둘레의 절반임을 보이도록 두 색으로 구분
-                const material = new THREE.MeshBasicMaterial({
-                    color: (i % 2 === 0) ? PIECE_COLOR_UP : PIECE_COLOR_DOWN
-                });
-                const mesh = new THREE.Mesh(geometry, material);
-
-                // 조각 테두리 선
-                mesh.add(new THREE.LineSegments(
-                    edgeGeometry,
-                    new THREE.LineBasicMaterial({ color: 0xffffff })
-                ));
-
-                const startRotation = (startAngle + (i + 0.5) * pieceAngle) - Math.PI / 2;
-                const isUpward = (i % 2 === 0);
-
-                mesh.userData.startPosition = new THREE.Vector3(0, -sectorCenterY, 0);
-                mesh.userData.endPosition = new THREE.Vector3(
-                    i * halfChord - (pieceCount - 1) * halfChord / 2,
-                    (isUpward ? 0 : pieceHeight) - pieceHeight / 2,
-                    0
+            viewports.forEach(function (vp) {
+                populateGroup(
+                    vp.pieceGroup,
+                    pieceCount,
+                    totalAngle,
+                    pieceAngle,
+                    halfChord,
+                    pieceHeight,
+                    startAngle,
+                    sectorCenterY
                 );
-                mesh.userData.startRotation = startRotation;
-                mesh.userData.endRotation = isUpward ? 0 : nearestFlipRotation(startRotation);
-
-                pieceGroup.add(mesh);
-            }
+            });
 
             // 부채꼴 상태와 재배열 상태 중 더 큰 쪽에 맞춰 화면 범위 결정
             const rearrangedWidth = (pieceCount + 1) * halfChord;
             const rearrangedHeight = pieceHeight;
             viewWidth = Math.max(2 * sectorHalfWidth, rearrangedWidth) * 1.2;
             viewHeight = Math.max(sectorTop - sectorBottom, rearrangedHeight) * 1.25;
-            updateCameraFrustum();
+            viewports.forEach(updateCameraFrustum);
 
-            applyProgress();
+            // 좌측은 항상 쪼개기 전(0) 유지, 우측만 진행도(state.progress) 반영
+            applyProgressToGroup(leftView.pieceGroup, 0);
+            applyProgressToGroup(rightView.pieceGroup, state.progress);
         }
 
         // ===== 진행도에 따른 위치/회전 보간 =====
-        function applyProgress() {
-            const t = state.progress;
-            const eased = t * t * (3 - 2 * t); // smoothstep
+        function applyProgressToGroup(group, progress) {
+            const eased = progress * progress * (3 - 2 * progress); // smoothstep
 
-            pieceGroup.children.forEach(function (mesh) {
+            group.children.forEach(function (mesh) {
                 const data = mesh.userData;
                 mesh.position.lerpVectors(data.startPosition, data.endPosition, eased);
                 mesh.rotation.z = data.startRotation + (data.endRotation - data.startRotation) * eased;
@@ -347,11 +389,13 @@
                     state.progress = 0;
                     state.direction = 0;
                 }
-                applyProgress();
+                applyProgressToGroup(rightView.pieceGroup, state.progress);
                 updateButtonLabel();
             }
 
-            renderer.render(scene, camera);
+            viewports.forEach(function (vp) {
+                vp.renderer.render(vp.scene, vp.camera);
+            });
         }
 
         // ===== 시작 =====
