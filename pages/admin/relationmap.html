@@ -3441,6 +3441,22 @@
      *  13. 로그인 상태 (승인된 교사 → 교사 화면, 그 밖에는 첫 화면)
      *      로그인 상태가 빠르게 바뀌면 앞선 처리가 늦게 끝날 수 있어, 가장 최근 변경만 화면에 반영합니다.
      * ═══════════════════════════════════════════════════════════════ */
+    /** 교사 문서 조회: 일시적 네트워크·토큰 지연 시 짧게 재시도해 빈 값으로 진입하는 것을 막습니다 */
+    async function loadTeacherRecord(uid, sequence) {
+      let lastErr = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (sequence !== authSequence) return { aborted: true };
+        try {
+          const snap = await getDoc(doc(db, 'teachers', uid));
+          return { exists: snap.exists(), data: snap.exists() ? (snap.data() || {}) : {} };
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 2) await new Promise(r => setTimeout(r, 350 * (attempt + 1)));
+        }
+      }
+      return { error: lastErr };
+    }
+
     onAuthStateChanged(auth, async user => {
       const sequence = ++authSequence;
       const wasTeacher = !!S.teacher;
@@ -3452,14 +3468,18 @@
         return;
       }
       const isAdmin = String(user.email || '').trim().toLowerCase() === ADMIN_EMAIL;
-      let record = {};
-      try {
-        const snap = await getDoc(doc(db, 'teachers', user.uid));
-        if (snap.exists()) record = snap.data() || {};
-      } catch (err) {
-        console.warn('교사 정보 조회 실패:', err);
+      const res = await loadTeacherRecord(user.uid, sequence);
+      if (res.aborted || sequence !== authSequence) return;
+      if (res.error) {
+        console.warn('교사 정보 조회 실패:', res.error);
+        if (wasTeacher) await leaveTeacherView();
+        showStudentEntry();
+        if (isAdmin && (!S.sv || S.sv.done)) {
+          await mAlert('교사 정보를 불러오지 못했어요', '일시적인 통신 오류로 학교 정보를 확인하지 못했습니다. 새로고침 후 다시 시도해 주세요.');
+        }
+        return;
       }
-      if (sequence !== authSequence) return;
+      const record = res.data;
       if (!isAdmin && record.status !== 'approved') {
         if (wasTeacher) await leaveTeacherView();
         showStudentEntry();
@@ -3467,8 +3487,8 @@
       }
       S.teacher = {
         name: record.name || (isAdmin ? '관리자' : '교사'),
-        // 관리자도 실제 학교명이 있어야 반을 만듭니다 ([새 반 만들기]에서 막음)
-        school: String(record.school || ''),
+        // 관리자도 실제 학교명이 있어야 반을 만듭니다 ([새 반 만들기]에서 막음). 문서가 아직 없을 때만 '관리자'로 표시
+        school: String(record.school || (!res.exists && isAdmin ? '관리자' : '')),
         isAdmin
       };
       showStudentEntry();   // 로그아웃하면 바로 반 코드 입력 화면이 보이도록
