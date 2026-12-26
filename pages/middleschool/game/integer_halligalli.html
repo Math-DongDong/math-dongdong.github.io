@@ -97,7 +97,7 @@
             border:2px solid #cbd5e1; transform:rotate(-5deg) translate(-3px, 2px) translateZ(-1px);
             pointer-events:none;
         }
-        #center-area { perspective:600px; }
+        .center-seat { border-style:dashed; border-color:#93c5fd; background:#eff6ff; }
 
         /* 4번: 차례 카운트다운 프로그레스 바 */
         .turn-progress { height:6px; background:#e5e7eb; border-radius:999px; overflow:hidden; }
@@ -233,12 +233,15 @@
 
                     <div class="game-board">
                         <div>
-                            <div class="row g-2 mb-1 justify-content-center" id="opponent-area"></div>
-
-                            <div id="center-area" class="d-none justify-content-center align-items-center gap-2 mb-1">
-                                <span class="small fw-bold text-secondary text-end">중앙<br>기준 카드</span>
-                                <div class="play-card empty" id="center-card"></div>
-                                <span class="small text-secondary text-start">교체까지<br><b id="center-counter"></b></span>
+                            <!-- 상대 자리는 기준 카드 앞에 채워집니다: 상대 | 기준 카드 -->
+                            <div class="row g-2 mb-1 justify-content-center" id="opponent-area">
+                                <div class="col d-none" id="center-area">
+                                    <div class="seat center-seat">
+                                        <div class="seat-name">🎯 기준 카드</div>
+                                        <div class="play-card empty" id="center-card"></div>
+                                        <span class="badge bg-light text-dark border" id="center-counter"></span>
+                                    </div>
+                                </div>
                             </div>
 
                             <div class="seat mb-1" id="my-seat">
@@ -1154,16 +1157,17 @@
             const playing = match.status === 'playing';
 
             $('game-mode-badge').textContent = match.playerMode === '3p'
-                ? (match.useCenterCard ? '3인 → 2인 전환 · 중앙 카드' : '3인 대전')
-                : '2인 대전 · 중앙 카드';
+                ? (match.useCenterCard ? '3인 → 2인 전환' : '3인 대전')
+                : '2인 대전';
 
             const opponents = match.playerOrder.filter(n => n !== currentUser);
             const area = $('opponent-area');
             const signature = opponents.join('|');
             if (area.dataset.players !== signature) {
                 area.dataset.players = signature;
-                area.innerHTML = opponents.map(() => `
-                    <div class="${opponents.length > 1 ? 'col-6' : 'col-8'}">
+                area.querySelectorAll('.opponent-col').forEach(col => col.remove());
+                area.insertAdjacentHTML('afterbegin', opponents.map(() => `
+                    <div class="col opponent-col">
                         <div class="seat">
                             <div class="seat-name"></div>
                             <div class="play-card empty"></div>
@@ -1171,10 +1175,12 @@
                             <span class="seat-away d-none">📶 재접속 대기</span>
                             <div class="seat-out d-none">탈락</div>
                         </div>
-                    </div>`).join('');
+                    </div>`).join(''));
             }
             opponents.forEach((nick, i) => {
                 const seat = area.children[i].firstElementChild;
+                // 2인전으로 바뀌면 탈락한 자리를 비워 기준 카드가 오른쪽 위에 오게 합니다.
+                if (playing) area.children[i].classList.toggle('d-none', Boolean(match.useCenterCard && match.eliminated[nick]));
                 const pileLen = asList(match.piles[nick]).length;
                 seat.querySelector('.seat-name').textContent = nick;
                 paintCard(seat.querySelector('.play-card'), topCard(match, nick), `${pileLen}:${topCard(match, nick)}`, pileLen);
@@ -1192,11 +1198,10 @@
 
             const center = $('center-area');
             center.classList.toggle('d-none', !match.useCenterCard);
-            center.classList.toggle('d-flex', Boolean(match.useCenterCard));
             if (match.useCenterCard) {
                 paintCard($('center-card'), match.centerCard, `${asList(match.usedCenterCards).length}:${match.centerCard}`);
                 const count = Math.min(safeNumber(match.noBellTurns), NO_BELL_LIMIT);
-                $('center-counter').textContent = `${NO_BELL_LIMIT - count} / ${NO_BELL_LIMIT}턴`;
+                $('center-counter').textContent = `교체까지 ${NO_BELL_LIMIT - count}턴`;
             }
 
             announce(match.lastEvent);
@@ -1294,7 +1299,7 @@
             } else if (e.type === 'bell_fail') {
                 showToast(`앗! ${who} 헛종 — 합은 ${sumText} (${safeNumber(e.cardsGiven)}장 패널티)`, 'danger');
                 triggerBellFx(false, isMine, isMine ? '❌ 헛종!' : `😅 ${e.by} 헛종!`, `합은 ${sumText} (${safeNumber(e.cardsGiven)}장 패널티)`);
-            } else if (e.type === 'center_reroll') showToast(`🔄 ${NO_BELL_LIMIT}턴 동안 종이 없어 중앙 카드 교체: ${cardText(safeNumber(e.newCard))}`, 'info');
+            } else if (e.type === 'center_reroll') showToast(`🔄 ${NO_BELL_LIMIT}턴 동안 종이 없어 기준 카드 교체: ${cardText(safeNumber(e.newCard))}`, 'info');
             else if (e.type === 'player_left') showToast(`${e.by}님이 나갔습니다. 남은 사람끼리 계속합니다.`, 'warning');
             else if (Date.now() >= resultToastUntil) showToast('합이 0인지 계산해 보세요.', 'light');
         }
