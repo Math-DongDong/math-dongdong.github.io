@@ -201,10 +201,7 @@
 
                 <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
                     <h5 class="fw-bold mb-0">👥 참가자 및 대전 현황</h5>
-                    <div class="d-flex gap-2 flex-wrap">
-                        <span class="badge fs-6 d-none" id="admin-room-player-mode"></span>
-                        <span class="badge bg-info fs-6" id="admin-player-count">0명 접속</span>
-                    </div>
+                    <span class="badge bg-info fs-6" id="admin-player-count">0명 접속</span>
                 </div>
 
                 <div class="table-responsive">
@@ -212,37 +209,17 @@
                         <thead class="table-light">
                             <tr>
                                 <th>상태</th><th>닉네임</th><th>대전 현황</th><th>승</th><th>패</th>
-                                <th>종 성공</th><th>헛종</th><th>정확도</th><th>획득 카드</th><th>관리</th>
+                                <th>종 성공</th><th>헛종</th><th>정확도</th><th>관리</th>
                             </tr>
                         </thead>
                         <tbody id="admin-players-tbody">
-                            <tr><td colspan="10" class="py-4 text-muted">방을 선택해주세요.</td></tr>
+                            <tr><td colspan="9" class="py-4 text-muted">방을 선택해주세요.</td></tr>
                         </tbody>
                     </table>
                 </div>
             </div>
         </section>
     </main>
-
-    <!-- 방 만들기: 인원 모드 선택 -->
-    <div class="modal fade" id="mode-modal" tabindex="-1" aria-labelledby="mode-modal-title" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content rounded-4">
-                <div class="modal-header">
-                    <h5 class="modal-title fw-bold" id="mode-modal-title">인원 모드 선택</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
-                </div>
-                <div class="modal-body d-grid gap-3">
-                    <button type="button" class="btn btn-outline-primary btn-lg fw-bold" data-mode="2p">
-                        👥 2인 대전<br><small>중앙 카드 + 두 사람의 카드</small>
-                    </button>
-                    <button type="button" class="btn btn-outline-success btn-lg fw-bold" data-mode="3p">
-                        👥 3인 대전<br><small>세 사람의 카드</small>
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
 
     <script type="module">
         import { rtdbIntHalligalli as db, db as fsdb } from "../../../js/firebase-config.js";
@@ -510,6 +487,7 @@
         const STALE_MATCH_MS = 20000;      // 판이 이만큼 멈추면 취소 버튼 표시
         const RESULT_MS = 4000;
         const RECONNECT_GRACE_MS = 15000;  // 휴대폰이 잠깐 끊겨도 이 안에 돌아오면 계속합니다
+        const WAIT_3P_MS = 30000;          // 3인 대기 후 2인 전환 기준 시간
 
         const FS_COLL = "integer_halligalli_records";
         function studentsRef(code) { return collection(fsdb, FS_COLL, code, "students"); }
@@ -528,11 +506,10 @@
         let myScore = { wins: 0, losses: 0 };
         let myBells = { success: 0, fail: 0 };
         let serverOffset = 0;
-        let heartbeatTimer = null, gameTimer = null;
+        let heartbeatTimer = null, gameTimer = null, waitingTimer = null;
         let currentMatchId = null, lastOpponent = null, isMatching = false;
         let unsubMe = null, unsubWaiting = null, unsubMatchPtr = null, unsubMatch = null;
         let waitersCache = {};
-        let roomPlayerMode = '2p';
         let match = null, shownEventSeq = 0, bellLockUntil = 0;
         let isFlipping = false, isRinging = false, isAdvancing = false;
         let isConnected = false, wakeLock = null;
@@ -552,7 +529,6 @@
         function waitRef(nick = currentUser) { return ref(db, `rooms/${currentRoom}/waiting/${nick}`); }
         function matchRef(id) { return ref(db, `rooms/${currentRoom}/matches/${id}`); }
         function myAwayRef(id) { return ref(db, `rooms/${currentRoom}/matches/${id}/away/${currentUser}`); }
-        const needCount = () => (roomPlayerMode === '3p' ? 3 : 2);
 
         onValue(ref(db, '.info/serverTimeOffset'), s => { serverOffset = s.val() || 0; });
 
@@ -603,8 +579,6 @@
                 if (!(await room.exists(code, 'status'))) {
                     return await customAlert('알림', '존재하지 않는 방 코드입니다.');
                 }
-                const modeSnap = await get(ref(db, `rooms/${code}/settings/playerMode`));
-                roomPlayerMode = modeSnap.val() === '3p' ? '3p' : '2p';
 
                 localSessionId = Date.now().toString() + Math.random().toString(36).slice(2, 6);
                 isKicked = false;
@@ -659,7 +633,7 @@
 
                 $('nav-room-info').textContent = `${code}번 방 (${nickname})`;
                 $('waiting-nickname').textContent = nickname;
-                $('waiting-mode').textContent = `${needCount()}인 대전 — ${needCount()}명이 모이면 시작합니다.`;
+                $('waiting-mode').textContent = '3인 대전을 우선 찾고, 30초가 지나면 2인 대전으로 시작합니다.';
 
                 subscribeSession();
                 await startHeartbeat();
@@ -738,6 +712,7 @@
             }
             if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
             if (gameTimer) { clearInterval(gameTimer); gameTimer = null; }
+            if (waitingTimer) { clearInterval(waitingTimer); waitingTimer = null; }
             [unsubMe, unsubWaiting, unsubMatchPtr, unsubMatch].forEach(u => { if (u) u(); });
             unsubMe = unsubWaiting = unsubMatchPtr = unsubMatch = null;
             document.removeEventListener('visibilitychange', beat);
@@ -775,9 +750,30 @@
             if (unsubWaiting) unsubWaiting();
             unsubWaiting = onValue(ref(db, `rooms/${currentRoom}/waiting`), (snap) => {
                 waitersCache = snap.exists() ? snap.val() : {};
-                $('waiting-count').textContent = `대기 중: ${Object.keys(waitersCache).length}명 / 필요 ${needCount()}명`;
+                updateWaitingStatus();
                 attemptMatch();
             });
+
+            if (waitingTimer) clearInterval(waitingTimer);
+            waitingTimer = setInterval(() => {
+                updateWaitingStatus();
+                attemptMatch();
+            }, 1000);
+        }
+
+        function updateWaitingStatus() {
+            const total = Object.keys(waitersCache).length;
+            const active = Object.keys(waitersCache).filter(k => isActiveWaiter(waitersCache[k]))
+                .sort((a, b) => (waitersCache[a].ts || 0) - (waitersCache[b].ts || 0));
+            $('waiting-count').textContent = `대기 중: ${total}명`;
+            if (active.length === 2 && typeof waitersCache[active[0]]?.ts === 'number') {
+                const remain = Math.max(0, Math.ceil((WAIT_3P_MS - (serverNow() - waitersCache[active[0]].ts)) / 1000));
+                $('waiting-mode').textContent = remain > 0
+                    ? `2명 대기 중 — ${remain}초 뒤 3번째 친구가 없으면 2인 대전으로 시작합니다.`
+                    : '2인 대전을 시작하는 중...';
+            } else {
+                $('waiting-mode').textContent = '3인 대전을 우선 찾고, 30초가 지나면 2인 대전으로 시작합니다.';
+            }
         }
 
         async function joinQueue() {
@@ -808,13 +804,18 @@
                     .sort((a, b) => (w[a].ts || 0) - (w[b].ts || 0));
 
                 // 리더 선출: 가장 오래 기다린 활성 대기자만 진행합니다.
-                if (active.length < needCount() || active[0] !== currentUser) return;
+                if (active.length < 2 || active[0] !== currentUser) return;
+
+                const leaderWaitMs = serverNow() - (typeof w[active[0]].ts === 'number' ? w[active[0]].ts : serverNow());
+                const targetCount = active.length >= 3 ? 3 : (leaderWaitMs >= WAIT_3P_MS ? 2 : 0);
+                if (!targetCount) return;
+                const matchMode = targetCount === 3 ? '3p' : '2p';
 
                 // 직전 상대를 되도록 피합니다.
                 const cands = active.slice(1);
                 const preferred = cands.filter(c => c !== lastOpponent && (w[c].last || null) !== currentUser);
                 const others = cands.filter(c => !preferred.includes(c));
-                const picked = [...shuffle(preferred), ...shuffle(others)].slice(0, needCount() - 1);
+                const picked = [...shuffle(preferred), ...shuffle(others)].slice(0, targetCount - 1);
                 const selected = [currentUser, ...picked];
 
                 // ③ 매칭 잠금
@@ -832,7 +833,7 @@
                 const matchId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
                 const updates = {};
                 updates[`matches/${matchId}`] = {
-                    ...createMatchState(shuffle(selected), roomPlayerMode, serverNow()),
+                    ...createMatchState(shuffle(selected), matchMode, serverNow()),
                     createdAt: serverTimestamp()
                 };
                 selected.forEach(nick => {
@@ -862,6 +863,7 @@
             currentMatchId = matchId;
             shownEventSeq = 0; bellLockUntil = 0; isFlipping = false; isRinging = false;
 
+            if (waitingTimer) { clearInterval(waitingTimer); waitingTimer = null; }
             if (unsubWaiting) { unsubWaiting(); unsubWaiting = null; }
             if (unsubMatchPtr) { unsubMatchPtr(); unsubMatchPtr = null; }
             remove(waitRef()).catch(() => { });
@@ -1181,28 +1183,10 @@
         let unsubAdminPlayers = null, unsubAdminMatches = null, adminTimer = null;
         let adminPlayers = {}, adminMatches = {}, adminRoom = '';
 
-        const roomLabel = (code, r) =>
-            `[${r?.playerMode === '3p' ? '3인' : '2인'}] ${code}${r?.memo ? ` | ${r.memo}` : ''}`;
-
-        async function loadRooms() { await room.loadRooms($('admin-room-select'), roomLabel, ['playerMode']); }
+        async function loadRooms() { await room.loadRooms($('admin-room-select')); }
         window.addEventListener('teacherAuthChanged', () => { if (isTeacher) loadRooms(); });
 
-        function chooseMode() {
-            return new Promise(resolve => {
-                const el = $('mode-modal');
-                const modal = bootstrap.Modal.getOrCreateInstance(el);
-                let picked = null;
-                el.querySelectorAll('[data-mode]').forEach(btn => {
-                    btn.onclick = () => { picked = btn.dataset.mode; modal.hide(); };
-                });
-                el.addEventListener('hidden.bs.modal', () => resolve(picked), { once: true });
-                modal.show();
-            });
-        }
-
         $('btn-create-room')?.addEventListener('click', async () => {
-            const playerMode = await chooseMode();
-            if (!playerMode) return;
             const memoInput = await customPrompt("방 메모 입력", "이 방을 구분할 메모를 입력하세요 (예: 1학년 2반)<br><span class='text-muted small'>빈칸으로 두면 메모 없이 생성됩니다.</span>");
             if (memoInput === null) return;
             const memo = String(memoInput).trim().slice(0, 40);
@@ -1213,10 +1197,10 @@
                 const code = await room.newCode('status');
                 if (!code) return await customAlert('오류', '방 코드를 만들지 못했습니다.');
 
-                await room.createRoom(code, { status: 'playing', settings: { playerMode } }, { memo, playerMode });
+                await room.createRoom(code, { status: 'playing' }, { memo });
 
                 await customAlert('생성 완료',
-                    `방 코드: [ <b class="text-primary fs-3">${escapeHtml(code)}</b> ] (${playerMode === '3p' ? '3인' : '2인'} 대전)` +
+                    `방 코드: [ <b class="text-primary fs-3">${escapeHtml(code)}</b> ]` +
                     (memo ? `<br>메모: <strong>${escapeHtml(memo)}</strong>` : '') +
                     `<br><span class="text-muted small">학생은 이 코드만 입력하면 바로 시작합니다.</span>`);
                 await loadRooms();
@@ -1248,26 +1232,18 @@
 
         function resetAdmin() {
             adminRoom = ''; adminPlayers = {}; adminMatches = {};
-            $('admin-players-tbody').innerHTML = '<tr><td colspan="10" class="py-4 text-muted">방을 선택해주세요.</td></tr>';
+            $('admin-players-tbody').innerHTML = '<tr><td colspan="9" class="py-4 text-muted">방을 선택해주세요.</td></tr>';
             $('admin-player-count').textContent = '0명 접속';
-            $('admin-room-player-mode').classList.add('d-none');
             const sel = $('admin-room-select');
             if (sel) sel.value = '';
         }
 
-        $('admin-room-select')?.addEventListener('change', async (e) => {
+        $('admin-room-select')?.addEventListener('change', (e) => {
             stopAdminSubs();
             const code = e.target.value;
             if (!code) { resetAdmin(); return; }
             adminRoom = code;
             adminPlayers = {}; adminMatches = {};
-
-            const mode = (await get(ref(db, `rooms/${code}/settings/playerMode`))).val();
-            if (adminRoom !== code) return;        // 그 사이 다른 방을 고름
-            stopAdminSubs();
-            const badge = $('admin-room-player-mode');
-            badge.className = `badge fs-6 ${mode === '3p' ? 'bg-success' : 'bg-primary'}`;
-            badge.textContent = mode === '3p' ? '👥 3인 대전 (세 사람의 카드)' : '👥 2인 대전 (중앙 카드)';
 
             unsubAdminPlayers = onValue(ref(db, `rooms/${code}/players`), (snap) => {
                 adminPlayers = snap.exists() ? snap.val() : {};
@@ -1289,7 +1265,7 @@
             $('admin-player-count').textContent = `${online}명 접속`;
 
             if (list.length === 0) {
-                $('admin-players-tbody').innerHTML = '<tr><td colspan="10" class="py-4 text-muted">아직 참여한 학생이 없습니다.</td></tr>';
+                $('admin-players-tbody').innerHTML = '<tr><td colspan="9" class="py-4 text-muted">아직 참여한 학생이 없습니다.</td></tr>';
                 return;
             }
 
@@ -1322,7 +1298,6 @@
                         <td>${ok}</td>
                         <td>${fail}</td>
                         <td class="fw-bold">${percent(ok, fail)}</td>
-                        <td>${safeNumber(p.cardsWonTotal)}</td>
                         <td>${isOnline ? '-' : `<button class="btn btn-outline-danger btn-sm btn-kick" data-id="${escapeHtml(id)}">강퇴</button>`}</td>
                     </tr>`;
                 }).join('');
