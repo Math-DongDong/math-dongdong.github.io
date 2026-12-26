@@ -63,13 +63,44 @@
         .seat-name { font-weight:700; font-size:.85rem; line-height:1.2; word-break:keep-all; text-align:center; }
         .seat-away { font-size:.75rem; font-weight:700; color:#b45309; line-height:1; }
 
-        /* ── 종 ── */
-        #btn-bell { min-height:76px; font-size:1.45rem; font-weight:800; border-radius:18px; }
+        /* ── 종 & 극적 연출 ── */
+        #btn-bell { min-height:76px; font-size:1.45rem; font-weight:800; border-radius:18px; transition:transform .08s ease; }
+        #btn-bell:active:not(:disabled) { transform:scale(.94); }
         #btn-flip { min-height:48px; font-weight:700; border-radius:14px; }
         /* 연타해도 화면이 확대되지 않고, 누르는 즉시 반응합니다 */
         button { touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
         .bell-shake { animation:bell-shake .45s ease-in-out 2; }
         @keyframes bell-shake { 0%,100% { transform:translateX(0); } 25% { transform:translateX(-9px); } 75% { transform:translateX(9px); } }
+
+        .board-hit-ok   { animation:board-pop .45s cubic-bezier(.2,1.4,.4,1); }
+        .board-hit-fail { animation:board-shake .45s ease-in-out; }
+        @keyframes board-pop   { 0% { transform:scale(1); } 40% { transform:scale(1.03); } 100% { transform:scale(1); } }
+        @keyframes board-shake { 0%,100% { transform:translate(0); } 20% { transform:translate(-10px, 3px); } 40% { transform:translate(10px, -3px); } 60% { transform:translate(-7px, -2px); } 80% { transform:translate(7px, 2px); } }
+
+        #fx-overlay { position:fixed; inset:0; pointer-events:none; z-index:1080; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+        .fx-flash-ok   { animation:fx-bg-ok .7s ease-out forwards; }
+        .fx-flash-fail { animation:fx-bg-fail .65s ease-out forwards; }
+        @keyframes fx-bg-ok   { 0% { background:radial-gradient(circle, rgba(250,204,21,.45) 0%, rgba(34,197,94,.25) 45%, transparent 75%); } 100% { background:transparent; } }
+        @keyframes fx-bg-fail { 0% { box-shadow:inset 0 0 90px rgba(220,38,38,.75); background:rgba(220,38,38,.18); } 100% { box-shadow:inset 0 0 0 transparent; background:transparent; } }
+
+        .fx-banner { position:relative; padding:.85rem 1.5rem; border-radius:20px; font-weight:900; text-align:center;
+                     box-shadow:0 14px 36px rgba(15,23,42,.25); animation:fx-pop .95s cubic-bezier(.18,1.35,.4,1) forwards; }
+        .fx-banner.ok   { background:linear-gradient(135deg, #16a34a, #eab308); color:#fff; border:3px solid #fef08a; }
+        .fx-banner.fail { background:linear-gradient(135deg, #dc2626, #991b1b); color:#fff; border:3px solid #fecaca; }
+        .fx-banner-title { font-size:1.55rem; line-height:1.15; }
+        .fx-banner-sub   { font-size:.95rem; font-weight:700; opacity:.95; margin-top:.2rem; }
+        @keyframes fx-pop {
+            0% { opacity:0; transform:scale(.45) translateY(18px); }
+            22% { opacity:1; transform:scale(1.1) translateY(0); }
+            38% { transform:scale(1); }
+            78% { opacity:1; transform:scale(1); }
+            100% { opacity:0; transform:scale(.92) translateY(-16px); }
+        }
+        .fx-spark { position:absolute; font-size:1.5rem; animation:fx-spark .75s ease-out forwards; }
+        @keyframes fx-spark {
+            0% { opacity:1; transform:translate(0,0) scale(.6); }
+            100% { opacity:0; transform:translate(var(--tx), var(--ty)) scale(1.25) rotate(25deg); }
+        }
 
         /* 알림 줄은 높이를 고정해 종 버튼이 위아래로 밀리지 않게 합니다 */
         #event-toast { min-height:2.5rem; display:flex; align-items:center; justify-content:center;
@@ -96,7 +127,8 @@
             position:sticky; left:0; z-index:1; background-color:#fff; }
 
         @media (prefers-reduced-motion: reduce) {
-            .waiting-spinner, .play-card.fresh, .bell-shake { animation:none; }
+            .waiting-spinner, .play-card.fresh, .bell-shake,
+            .board-hit-ok, .board-hit-fail, .fx-flash-ok, .fx-flash-fail, .fx-banner, .fx-spark { animation:none; }
         }
     </style>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
@@ -172,7 +204,7 @@
                         <div>
                             <div id="event-toast" class="alert alert-light border py-1 px-2 mb-1" role="status" aria-live="polite"></div>
                             <button type="button" id="btn-flip" class="btn btn-primary w-100 mb-2">🃏 카드 뒤집기</button>
-                            <button type="button" id="btn-bell" class="btn btn-warning w-100 shadow">🔔 할리갈리! (합 = 0)</button>
+                            <button type="button" id="btn-bell" class="btn btn-warning w-100 shadow">🔔 할리갈리!</button>
                             <button type="button" id="btn-abandon-match" class="btn btn-outline-secondary fw-bold w-100 mt-2 d-none">
                                 🔄 상대 응답 없음 — 경기 취소
                             </button>
@@ -214,6 +246,8 @@
             </div>
         </section>
     </main>
+
+    <div id="fx-overlay" aria-hidden="true"></div>
 
     <script type="module">
         import { rtdbIntHalligalli as db, db as fsdb } from "../../../js/firebase-config.js";
@@ -1103,7 +1137,7 @@
             const locked = Math.ceil((bellLockUntil - now) / 1000);
             const bell = $('btn-bell');
             bell.disabled = !playing || out || locked > 0;
-            bell.textContent = locked > 0 ? `⏳ ${locked}초 뒤에 다시` : '🔔 할리갈리! (합 = 0)';
+            bell.textContent = locked > 0 ? `⏳ ${locked}초 뒤에 다시` : '🔔 할리갈리!';
 
             $('turn-badge').textContent = !playing ? '경기 종료'
                 : match.finalDeadline ? `마지막 기회 ${Math.max(0, Math.ceil((match.finalDeadline - now) / 1000))}초`
@@ -1126,14 +1160,49 @@
             toast.textContent = text;
         }
 
+        let fxTimer = null;
+
+        function triggerBellFx(isSuccess, isMine, title, sub) {
+            if (isSuccess && isMine) navigator.vibrate?.([40, 30, 80]);
+            else if (!isSuccess && isMine) navigator.vibrate?.([140, 50, 140]);
+
+            const board = document.querySelector('.game-board');
+            if (board) {
+                board.classList.remove('board-hit-ok', 'board-hit-fail');
+                void board.offsetWidth;
+                board.classList.add(isSuccess ? 'board-hit-ok' : 'board-hit-fail');
+            }
+
+            const overlay = $('fx-overlay');
+            if (!overlay) return;
+            clearTimeout(fxTimer);
+            overlay.className = isSuccess ? 'fx-flash-ok' : 'fx-flash-fail';
+            const sparks = isSuccess
+                ? ['🔔', '✨', '🎉', '⭐', '💥', '✨', '🔔', '🎉'].map((ch, idx) => {
+                    const angle = (Math.PI * 2 * idx) / 8;
+                    const dist = 95 + (idx % 2) * 35;
+                    return `<span class="fx-spark" style="--tx:${Math.round(Math.cos(angle) * dist)}px;--ty:${Math.round(Math.sin(angle) * dist)}px;">${ch}</span>`;
+                }).join('')
+                : '';
+            overlay.innerHTML = `${sparks}<div class="fx-banner ${isSuccess ? 'ok' : 'fail'}">` +
+                `<div class="fx-banner-title">${escapeHtml(title)}</div>` +
+                `<div class="fx-banner-sub">${escapeHtml(sub)}</div></div>`;
+            fxTimer = setTimeout(() => { overlay.className = ''; overlay.innerHTML = ''; }, 950);
+        }
+
         function announce(e) {
             if (!e || e.seq === shownEventSeq) return;
             shownEventSeq = e.seq;
-            const who = e.by === currentUser ? '내가' : `${e.by}님이`;
+            const isMine = e.by === currentUser;
+            const who = isMine ? '내가' : `${e.by}님이`;
             const sumText = cardText(safeNumber(e.sum));
-            if (e.type === 'bell_success') showToast(`🎉 ${who} 합 0 성공! (+${safeNumber(e.cardsWon)}장)`, 'success');
-            else if (e.type === 'bell_fail') showToast(`앗! ${who} 헛종 — 합은 ${sumText} (${safeNumber(e.cardsGiven)}장 패널티)`, 'danger');
-            else if (e.type === 'center_reroll') showToast(`🔄 ${NO_BELL_LIMIT}턴 동안 종이 없어 중앙 카드 교체: ${cardText(safeNumber(e.newCard))}`, 'info');
+            if (e.type === 'bell_success') {
+                showToast(`🎉 ${who} 합 0 성공! (+${safeNumber(e.cardsWon)}장)`, 'success');
+                triggerBellFx(true, isMine, isMine ? '🔔 할리갈리 성공!' : `⚡ ${e.by} 성공!`, `+${safeNumber(e.cardsWon)}장 획득!`);
+            } else if (e.type === 'bell_fail') {
+                showToast(`앗! ${who} 헛종 — 합은 ${sumText} (${safeNumber(e.cardsGiven)}장 패널티)`, 'danger');
+                triggerBellFx(false, isMine, isMine ? '❌ 헛종!' : `😅 ${e.by} 헛종!`, `합은 ${sumText} (${safeNumber(e.cardsGiven)}장 패널티)`);
+            } else if (e.type === 'center_reroll') showToast(`🔄 ${NO_BELL_LIMIT}턴 동안 종이 없어 중앙 카드 교체: ${cardText(safeNumber(e.newCard))}`, 'info');
             else if (e.type === 'player_left') showToast(`${e.by}님이 나갔습니다. 남은 사람끼리 계속합니다.`, 'warning');
             else showToast('합이 0인지 계산해 보세요.', 'light');
         }
