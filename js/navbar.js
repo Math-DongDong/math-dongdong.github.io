@@ -329,6 +329,7 @@
     //     아이폰처럼 전체화면을 지원하지 않는 기기에서는 네비바 숨김만 적용됩니다.
     window.GameScreen = (function () {
         let isPlaying = false;
+        let wasFullscreenClosed = false;   // 켜졌던 전체화면이 꺼졌는지 — 학생이 끈 것을 되돌리지 않습니다
 
         function requestGameFullscreen() {
             if (document.fullscreenElement || document.webkitFullscreenElement) return;
@@ -362,9 +363,16 @@
             if (navbarArea) navbarArea.style.display = isPlaying ? 'none' : '';
         }
 
-        // 게임 중인데 전체화면이 꺼져 있으면 다음 터치 때 다시 켭니다.
+        // 한 번 끄면 그대로 둡니다. 네비바 버튼이나 재입장으로 다시 켜면 초기화됩니다.
+        ['fullscreenchange', 'webkitfullscreenchange'].forEach(type => {
+            document.addEventListener(type, () => {
+                wasFullscreenClosed = !(document.fullscreenElement || document.webkitFullscreenElement);
+            });
+        });
+
+        // 입장 때 전체화면이 아예 켜지지 않았다면 게임 화면을 터치할 때 다시 시도합니다.
         ['pointerup', 'click'].forEach(type => {
-            document.addEventListener(type, () => { if (isPlaying) requestGameFullscreen(); }, true);
+            document.addEventListener(type, () => { if (isPlaying && !wasFullscreenClosed) requestGameFullscreen(); }, true);
         });
 
         return { watchJoin, setPlaying };
