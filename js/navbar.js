@@ -322,6 +322,54 @@
         document.write(navbarHtml);
     }
 
+    // 5-1. 게임 화면 공통 기능 (전체화면 + 네비바 숨김) — 각 게임은 아래 두 함수만 호출합니다.
+    //   GameScreen.watchJoin(입장 카드 id) : 학생이 [입장]을 누르는 순간 전체화면을 켭니다.
+    //   GameScreen.setPlaying(true/false)  : 게임 중에는 네비바를 숨기고, 아니면 다시 표시합니다.
+    //   ★ 브라우저는 클릭·터치 직후에만 전체화면을 허용하므로 매칭 순간이 아니라 입장 때 켭니다.
+    //     아이폰처럼 전체화면을 지원하지 않는 기기에서는 네비바 숨김만 적용됩니다.
+    window.GameScreen = (function () {
+        let isPlaying = false;
+
+        function requestGameFullscreen() {
+            if (document.fullscreenElement || document.webkitFullscreenElement) return;
+            const page = document.documentElement;
+            const request = page.requestFullscreen || page.webkitRequestFullscreen;
+            if (!request) return;
+            try {
+                const result = request.call(page);
+                if (result && result.catch) result.catch(() => { });
+            } catch (e) { }
+        }
+
+        function watchJoin(containerId) {
+            const entrance = document.getElementById(containerId);
+            if (!entrance) return;
+            const hasValidCode = () => {
+                const codeInput = entrance.querySelector('#roomCodeInput');
+                return !!codeInput && /^[A-Z0-9]{4}$/i.test(codeInput.value.trim());
+            };
+            entrance.addEventListener('click', (e) => {
+                if (e.target.closest('#btnJoinRoom') && hasValidCode()) requestGameFullscreen();
+            }, true);
+            entrance.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' && e.target.id === 'roomCodeInput' && hasValidCode()) requestGameFullscreen();
+            }, true);
+        }
+
+        function setPlaying(playing) {
+            isPlaying = !!playing;
+            const navbarArea = container || placeholder;
+            if (navbarArea) navbarArea.style.display = isPlaying ? 'none' : '';
+        }
+
+        // 게임 중인데 전체화면이 꺼져 있으면 다음 터치 때 다시 켭니다.
+        ['pointerup', 'click'].forEach(type => {
+            document.addEventListener(type, () => { if (isPlaying) requestGameFullscreen(); }, true);
+        });
+
+        return { watchJoin, setPlaying };
+    })();
+
     // 6. 현재 페이지 활성화 표시 로직 및 교사 인증 모듈 로드
     function initNavbarFeatures() {
         const currentFile = normalizedPath.split('/').pop();
