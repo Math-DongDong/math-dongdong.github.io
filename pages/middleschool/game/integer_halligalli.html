@@ -143,6 +143,37 @@
             100% { opacity:0; transform:translate(var(--tx), var(--ty)) scale(1.25) rotate(25deg); }
         }
 
+        /* ── 경기 종료 연출: 경기 종료 → 카드 수 대결 → 승패 ── */
+        #finale { position:fixed; inset:0; z-index:1045; pointer-events:none; overflow:hidden; display:none;
+                  align-items:center; justify-content:center; padding:1.25rem; text-align:center; color:#fff;
+                  background:rgba(15,23,42,.94); word-break:keep-all; }
+        #finale.show { display:flex; animation:finale-fade .25s ease-out; }
+        #finale.win  { background:radial-gradient(circle at 50% 42%, #fbbf24 0%, #d97706 48%, #92400e 100%); }
+        #finale.lose { background:linear-gradient(180deg, #1e3a5f, #0f172a); }
+        #finale.draw { background:linear-gradient(180deg, #0f766e, #134e4a); }
+        .finale-body  { position:relative; z-index:1; width:100%; max-width:460px; }
+        .finale-icon  { font-size:5rem; line-height:1.1; }
+        .finale-title { font-size:2.9rem; font-weight:900; line-height:1.2; text-shadow:0 4px 14px rgba(0,0,0,.35); }
+        .finale-sub   { font-size:1.15rem; font-weight:700; margin-top:.6rem; }
+        .finale-drop  { animation:finale-drop .6s cubic-bezier(.3,0,.5,1) both; }
+        .finale-rise  { animation:finale-rise .5s .55s ease-out both; }
+        .finale-track { height:26px; border-radius:999px; background:rgba(255,255,255,.18); overflow:hidden; }
+        .finale-bar   { height:100%; width:0; border-radius:999px; background:#94a3b8; }
+        .finale-bar.me { background:#fbbf24; }
+        .confetti { position:absolute; top:-24px; width:10px; height:16px; border-radius:2px;
+                    animation:confetti-fall linear both; }
+        .finale-burst { position:absolute; }
+        .finale-burst .fx-spark { width:10px; height:10px; border-radius:50%; opacity:0; animation-duration:1s; animation-delay:inherit; }
+        @keyframes finale-fade { from { opacity:0; } }
+        @keyframes finale-drop {
+            0% { opacity:0; transform:translateY(-60px) scale(2.4); }
+            55% { opacity:1; transform:translateY(0) scale(.9); }
+            75% { transform:translateY(-10px) scale(1.05); }
+            100% { opacity:1; transform:none; }
+        }
+        @keyframes finale-rise { from { opacity:0; transform:translateY(16px); } }
+        @keyframes confetti-fall { to { transform:translate(var(--drift), calc(100vh + 60px)) rotate(var(--spin)); } }
+
         /* 알림 줄은 높이를 고정해 종 버튼이 위아래로 밀리지 않게 합니다 */
         #event-toast { min-height:2.5rem; display:flex; align-items:center; justify-content:center;
                        font-weight:700; border-radius:12px; font-size:.9rem; line-height:1.25; }
@@ -168,7 +199,7 @@
             position:sticky; left:0; z-index:1; background-color:#fff; }
 
         @media (prefers-reduced-motion: reduce) {
-            .waiting-spinner, .play-card.fresh, .bell-shake, body.in-game.turn-urgent::after,
+            #finale.show, .finale-drop, .finale-rise, .waiting-spinner, .play-card.fresh, .bell-shake, body.in-game.turn-urgent::after,
             .board-hit-ok, .board-hit-fail, .fx-flash-ok, .fx-flash-fail, .fx-banner, .fx-spark { animation:none; }
         }
     </style>
@@ -302,6 +333,7 @@
     </main>
 
     <div id="fx-overlay" aria-hidden="true"></div>
+    <div id="finale" aria-hidden="true"></div>
 
     <script type="module">
         import { rtdbIntHalligalli as db, db as fsdb } from "../../../js/firebase-config.js";
@@ -586,7 +618,10 @@
         const BELL_LOCK_MS = 3000;
         const MATCH_MS = 180000;
         const STALE_MATCH_MS = 20000;      // 판이 이만큼 멈추면 취소 버튼 표시
-        const RESULT_MS = 4000;
+        const RESULT_MS = 4000;            // 승패 화면(취소된 경기는 알림)을 보여 주는 시간
+        const FINALE_STOP_MS = 1000;       // '경기 종료!'
+        const FINALE_COUNT_MS = 1500;      // 카드 수가 올라가는 시간
+        const FINALE_HOLD_MS = 700;        // 최종 카드 수를 확인하는 시간
         const RECONNECT_GRACE_MS = 15000;  // 휴대폰이 잠깐 끊겨도 이 안에 돌아오면 계속합니다
         const WAIT_3P_MS = 30000;          // 3인 대기 후 2인 전환 기준 시간
 
@@ -615,7 +650,18 @@
 
         function $(id) { return document.getElementById(id); }
         function serverNow() { return Date.now() + serverOffset; }
+        let finaleTimers = [], finaleRun = 0;
+
+        function clearFinale() {
+            finaleTimers.forEach(clearTimeout);
+            finaleTimers = [];
+            finaleRun += 1;                // 진행 중인 카드 수 세기도 멈춥니다
+            $('finale').className = '';
+            $('finale').innerHTML = '';
+        }
+
         function showSection(id) {
+            clearFinale();
             ['landing-section', 'waiting-section', 'game-section', 'admin-section']
                 .forEach(s => { const el = $(s); if (el) el.style.display = 'none'; });
             $(id).style.display = 'block';
@@ -1017,6 +1063,8 @@
             if (gameTimer) { clearInterval(gameTimer); gameTimer = null; }
             if (unsubMatch) { unsubMatch(); unsubMatch = null; }
             renderGame();
+            // 마지막 종 결과를 다 읽은 뒤에 종료 연출을 시작합니다.
+            const bellFxLeft = Math.max(0, fxUntil - Date.now());
             settleMatch(matchId, data);
 
             const reasons = { all_cards: '카드를 모두 차지했습니다', time_limit: '시간 종료', turn_limit: '턴 종료',
@@ -1026,7 +1074,94 @@
             else if (data.winner === currentUser) { text = '🏆 승리!'; tone = 'success'; }
             else if (data.winner) { text = `${data.winner}의 승리`; tone = 'danger'; }
             showToast(`${text} · ${reasons[data.endReason] || ''} (잠시 후 대기실로 이동)`, tone);
-            setTimeout(() => { if (currentMatchId === matchId) enterWaitingRoom(); }, RESULT_MS);
+            const waitMs = data.endReason === 'abandoned' ? RESULT_MS
+                : playFinale(data, reasons[data.endReason] || '', bellFxLeft);
+            setTimeout(() => { if (currentMatchId === matchId) enterWaitingRoom(); }, waitMs);
+        }
+
+        /** 경기 종료 → (시간·턴 종료면) 카드 수 대결 → 승패. 전체 길이(ms)를 돌려줍니다. */
+        function playFinale(data, reason, delay) {
+            clearFinale();
+            const showCount = data.endReason === 'time_limit' || data.endReason === 'turn_limit';
+            const resultAt = delay + FINALE_STOP_MS + (showCount ? FINALE_COUNT_MS + FINALE_HOLD_MS : 0);
+            const later = (fn, ms) => finaleTimers.push(setTimeout(fn, ms));
+
+            later(() => setFinale('', `<div class="finale-title finale-drop">🔔 경기 종료!</div>
+                <div class="finale-sub finale-rise">${escapeHtml(reason)}</div>`), delay);
+            if (showCount) later(() => showCardDuel(data), delay + FINALE_STOP_MS);
+            later(() => showFinaleResult(data, showCount), resultAt);
+            return resultAt + RESULT_MS;
+        }
+
+        function setFinale(tone, html, extra = '') {
+            $('finale').className = `show ${tone}`;
+            $('finale').innerHTML = `${extra}<div class="finale-body">${html}</div>`;
+        }
+
+        /** 모두 같은 속도로 올라가다 적은 쪽이 먼저 멈춥니다. */
+        function showCardDuel(data) {
+            const rows = data.playerOrder.map(nick => ({ nick, count: cardCount(data, nick) }));
+            const most = Math.max(1, ...rows.map(r => r.count));
+            setFinale('', `<div class="finale-sub mb-4">🃏 누가 더 많이 모았을까?</div>` + rows.map(r => `
+                <div class="mb-3">
+                    <div class="d-flex justify-content-between align-items-end fw-bold mb-1">
+                        <span>${r.nick === currentUser ? '나 · ' : ''}${escapeHtml(r.nick)}</span>
+                        <span class="fs-3 lh-1 finale-count">0장</span>
+                    </div>
+                    <div class="finale-track"><div class="finale-bar ${r.nick === currentUser ? 'me' : ''}"></div></div>
+                </div>`).join(''));
+
+            const counts = $('finale').querySelectorAll('.finale-count');
+            const bars = $('finale').querySelectorAll('.finale-bar');
+            const run = finaleRun, startedAt = performance.now();
+            const step = () => {
+                if (run !== finaleRun) return;
+                const progress = reducedMotion() ? 1 : Math.min(1, (performance.now() - startedAt) / FINALE_COUNT_MS);
+                rows.forEach((r, i) => {
+                    const shown = Math.min(r.count, progress * most);
+                    counts[i].textContent = `${Math.floor(shown)}장`;
+                    bars[i].style.width = `${shown / most * 100}%`;
+                });
+                if (progress < 1) requestAnimationFrame(step);
+            };
+            step();
+        }
+
+        function showFinaleResult(data, showCount) {
+            const won = data.winner === currentUser;
+            const tone = won ? 'win' : data.winner ? 'lose' : 'draw';
+            const [icon, title, message] = {
+                win: ['🏆', '승리!', '멋진 암산 실력이에요!'],
+                lose: ['💪', '아쉬워요!', `${data.winner}님의 승리 · 다음 판에 다시 도전!`],
+                draw: ['🤝', '무승부!', '막상막하의 대결이었어요!']
+            }[tone];
+            const score = showCount
+                ? data.playerOrder.map(n => `${n === currentUser ? '나' : n} ${cardCount(data, n)}장`).join(' : ') : '';
+            setFinale(tone, `<div class="finale-drop"><div class="finale-icon">${icon}</div>
+                <div class="finale-title">${title}</div></div>
+                <div class="finale-rise"><div class="finale-sub">${escapeHtml(message)}</div>
+                <div class="finale-sub">${escapeHtml(score)}</div></div>`, won ? celebrationHtml() : '');
+            if (won) navigator.vibrate?.([60, 40, 60, 40, 160]);
+        }
+
+        const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        /** 색종이 45장과 폭죽 3발. 저사양 기기를 위해 개수를 제한합니다. */
+        function celebrationHtml() {
+            if (reducedMotion()) return '';
+            const colors = ['#ef4444', '#3b82f6', '#22c55e', '#ec4899', '#fef08a', '#ffffff'];
+            const random = (min, max) => min + Math.random() * (max - min);
+            const confetti = Array.from({ length: 45 }, (_, i) =>
+                `<span class="confetti" style="left:${random(0, 100).toFixed(1)}%;background:${colors[i % colors.length]};`
+                + `--drift:${random(-60, 60).toFixed(0)}px;--spin:${random(360, 1080).toFixed(0)}deg;`
+                + `animation-duration:${random(1.8, 3).toFixed(2)}s;animation-delay:${random(0, 1.2).toFixed(2)}s"></span>`).join('');
+            const bursts = [[22, 24, .3], [78, 20, .8], [50, 80, 1.3]].map(([x, y, delay], b) =>
+                `<div class="finale-burst" style="left:${x}%;top:${y}%;animation-delay:${delay}s">` + Array.from({ length: 12 }, (_, i) => {
+                    const angle = Math.PI * 2 * i / 12;
+                    return `<span class="fx-spark" style="background:${colors[(i + b) % colors.length]};`
+                        + `--tx:${Math.round(Math.cos(angle) * 90)}px;--ty:${Math.round(Math.sin(angle) * 90)}px"></span>`;
+                }).join('') + '</div>').join('');
+            return confetti + bursts;
         }
 
         /** 끝난 경기의 승패를 정확히 한 번만 반영합니다 (statsApplied 선점). */
@@ -1258,7 +1393,7 @@
 
         const FX_MS = 2600;                // fx-pop 길이와 같게 유지합니다
         const RESULT_TOAST_MS = 5000;      // 종 결과 알림이 일반 안내로 덮이지 않는 시간
-        let fxTimer = null, resultToastUntil = 0;
+        let fxTimer = null, fxUntil = 0, resultToastUntil = 0;
 
         function triggerBellFx(isSuccess, isMine, title, sub) {
             if (isSuccess && isMine) navigator.vibrate?.([40, 30, 80]);
@@ -1285,6 +1420,7 @@
             overlay.innerHTML = `${sparks}<div class="fx-banner ${isSuccess ? 'ok' : 'fail'}">` +
                 `<div class="fx-banner-title">${escapeHtml(title)}</div>` +
                 `<div class="fx-banner-sub">${escapeHtml(sub)}</div></div>`;
+            fxUntil = Date.now() + FX_MS;
             fxTimer = setTimeout(() => { overlay.className = ''; overlay.innerHTML = ''; }, FX_MS);
         }
 
