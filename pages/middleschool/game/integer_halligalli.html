@@ -176,15 +176,9 @@
                             <button type="button" id="btn-abandon-match" class="btn btn-outline-secondary fw-bold w-100 mt-2 d-none">
                                 🔄 상대 응답 없음 — 경기 취소
                             </button>
-                        </div>
-                    </div>
-
-                    <div class="card shadow-sm border-0 rounded-4 p-2 mt-3">
-                        <div class="row text-center fw-bold">
-                            <div class="col-3 text-success">승 <span id="score-win">0</span></div>
-                            <div class="col-3 text-danger">패 <span id="score-lose">0</span></div>
-                            <div class="col-3 text-primary">성공 <span id="score-bell-ok">0</span></div>
-                            <div class="col-3 text-secondary">헛종 <span id="score-bell-fail">0</span></div>
+                            <button type="button" id="btn-leave-eliminated" class="btn btn-outline-primary fw-bold w-100 mt-2 d-none">
+                                🚪 대기실로 나가기
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -239,9 +233,9 @@
         } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
 
         // #region RULES — 화면·DB 와 무관한 게임 규칙 (여기만 떼어 시험할 수 있습니다)
-        const CARD_COUNTS = [[0, 6], [1, 8], [-1, 8], [2, 8], [-2, 8], [3, 7], [-3, 7], [4, 6], [-4, 6], [5, 4], [-5, 4]];
+        const CARD_COUNTS = [[0, 10], [1, 12], [-1, 12], [2, 11], [-2, 11], [3, 8], [-3, 8]];
         const CENTER_DECK_SIZE = 12;
-        const NO_BELL_LIMIT = 10;
+        const NO_BELL_LIMIT = 5;
         const TURN_LIMIT = 60;
         const FINAL_WINDOW_MS = 5000;      // 마지막 카드 뒤에도 종을 칠 수 있는 시간
 
@@ -503,8 +497,6 @@
         // =====================================================================
         let currentRoom = null, currentUser = null, isTeacher = false;
         let localSessionId = null, isKicked = false;
-        let myScore = { wins: 0, losses: 0 };
-        let myBells = { success: 0, fail: 0 };
         let serverOffset = 0;
         let heartbeatTimer = null, gameTimer = null, waitingTimer = null;
         let currentMatchId = null, lastOpponent = null, isMatching = false;
@@ -605,19 +597,15 @@
                             if (!ok) { nickname = rerollRoomNickname(code, nickname); continue; }
                         }
 
-                        myScore = { wins: safeNumber(p.wins), losses: safeNumber(p.losses) };
-                        myBells = { success: safeNumber(p.bellSuccess), fail: safeNumber(p.bellFail) };
                         lastOpponent = p.lastOpponent || null;
                         await update(pRef, {
                             status: 'online', lastHeartbeat: serverTimestamp(),
                             sessionId: localSessionId, deviceId: myDevice
                         });
                     } else {
-                        myScore = { wins: 0, losses: 0 };
-                        myBells = { success: 0, fail: 0 };
                         lastOpponent = null;
                         await set(pRef, {
-                            ...myScore, bellSuccess: 0, bellFail: 0, cardsWonTotal: 0,
+                            wins: 0, losses: 0, bellSuccess: 0, bellFail: 0, cardsWonTotal: 0,
                             nickname, status: 'online',
                             lastHeartbeat: serverTimestamp(), joinedAt: serverTimestamp(),
                             sessionId: localSessionId, deviceId: myDevice, currentMatch: null
@@ -637,7 +625,6 @@
 
                 subscribeSession();
                 await startHeartbeat();
-                updateScoreUI();
                 enterWaitingRoom();
             },
 
@@ -716,13 +703,6 @@
             [unsubMe, unsubWaiting, unsubMatchPtr, unsubMatch].forEach(u => { if (u) u(); });
             unsubMe = unsubWaiting = unsubMatchPtr = unsubMatch = null;
             document.removeEventListener('visibilitychange', beat);
-        }
-
-        function updateScoreUI() {
-            $('score-win').textContent = safeNumber(myScore.wins);
-            $('score-lose').textContent = safeNumber(myScore.losses);
-            $('score-bell-ok').textContent = safeNumber(myBells.success);
-            $('score-bell-fail').textContent = safeNumber(myBells.fail);
         }
 
         // =====================================================================
@@ -937,11 +917,6 @@
 
         /** 끝난 경기의 승패를 정확히 한 번만 반영합니다 (statsApplied 선점). */
         async function settleMatch(matchId, data) {
-            // 내 전적 화면은 서버 반영을 기다리지 않고 갱신합니다.
-            if (data.winner) {
-                if (data.winner === currentUser) myScore.wins += 1; else myScore.losses += 1;
-                updateScoreUI();
-            }
             if (data.statsApplied) return;
 
             let committed = false;
@@ -998,10 +973,8 @@
             if (!res.committed || !outcome) return showToast('그 사이 판이 바뀌었어요. 다시 계산해 보세요!', 'secondary');
 
             if (outcome.type === 'bell_success') {
-                myBells.success += 1;
                 update(playerRef(), { bellSuccess: increment(1), cardsWonTotal: increment(outcome.cardsWon) }).catch(() => { });
             } else {
-                myBells.fail += 1;
                 bellLockUntil = serverNow() + BELL_LOCK_MS;
                 navigator.vibrate?.([120, 60, 120]);
                 const bell = $('btn-bell');
@@ -1010,7 +983,6 @@
                 bell.classList.add('bell-shake');
                 update(playerRef(), { bellFail: increment(1) }).catch(() => { });
             }
-            updateScoreUI();
         }
 
         /** 0.25초마다: 시계 · 버튼 상태 · 자동 뒤집기 · 시간 종료 */
@@ -1144,6 +1116,8 @@
 
             $('btn-abandon-match').classList.toggle('d-none',
                 !playing || Boolean(match.finalDeadline) || now - match.turnStartedAt < STALE_MATCH_MS);
+            $('btn-leave-eliminated').classList.toggle('d-none',
+                !playing || !out || survivorsOf(match).length < 2);
         }
 
         function showToast(text, tone) {
@@ -1159,13 +1133,19 @@
             const sumText = cardText(safeNumber(e.sum));
             if (e.type === 'bell_success') showToast(`🎉 ${who} 합 0 성공! (+${safeNumber(e.cardsWon)}장)`, 'success');
             else if (e.type === 'bell_fail') showToast(`앗! ${who} 헛종 — 합은 ${sumText} (${safeNumber(e.cardsGiven)}장 패널티)`, 'danger');
-            else if (e.type === 'center_reroll') showToast(`🔄 10턴 동안 종이 없어 중앙 카드 교체: ${cardText(safeNumber(e.newCard))}`, 'info');
+            else if (e.type === 'center_reroll') showToast(`🔄 ${NO_BELL_LIMIT}턴 동안 종이 없어 중앙 카드 교체: ${cardText(safeNumber(e.newCard))}`, 'info');
             else if (e.type === 'player_left') showToast(`${e.by}님이 나갔습니다. 남은 사람끼리 계속합니다.`, 'warning');
             else showToast('합이 0인지 계산해 보세요.', 'light');
         }
 
         $('btn-flip').addEventListener('click', flipCard);
         $('btn-bell').addEventListener('click', ringBell);
+
+        $('btn-leave-eliminated').addEventListener('click', () => {
+            if (!currentMatchId || !match?.eliminated?.[currentUser]) return;
+            try { onDisconnect(myAwayRef(currentMatchId)).cancel(); } catch (e) { }
+            enterWaitingRoom();
+        });
 
         $('btn-abandon-match').addEventListener('click', async () => {
             if (!currentMatchId) return;
