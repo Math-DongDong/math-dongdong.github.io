@@ -25,6 +25,7 @@
                         { "name": "삼각형의 합동", "path": "pages/middleschool/1/congruence.html" },
                         { "name": "다각형의 외각의 합", "path": "pages/middleschool/1/exterior_angle.html" },
                         { "name": "원과 부채꼴의 넓이", "path": "pages/middleschool/1/circle_sector_area.html" },
+                        { "name": "정다면체 전개도", "path": "pages/middleschool/1/polyhedron_net.html" },
                         { "name": "회전체 탐구", "path": "pages/middleschool/1/rotation.html" },
                         { "name": "가위바위보", "path": "pages/middleschool/1/relativefrequency.html" },
                         { "name": "숫자로 밝히는 우리들의 이야기", "path": "pages/middleschool/1/statposter.html" }
