@@ -110,20 +110,16 @@
             <div id="pieceButtons" class="row row-cols-4 g-2 mb-3" role="group" aria-label="조각 종류"></div>
             <div class="d-flex gap-2 mb-3">
               <button id="undoButton" type="button" class="btn btn-outline-secondary flex-fill px-1"><i class="bi bi-arrow-counterclockwise"></i> 되돌리기</button>
-              <button id="deleteButton" type="button" class="btn btn-outline-secondary flex-fill px-1"><i class="bi bi-eraser"></i> 삭제</button>
               <button id="clearButton" type="button" class="btn btn-outline-secondary flex-fill px-1"><i class="bi bi-trash"></i> 비우기</button>
             </div>
+            <p class="small text-secondary mb-3">붙인 조각을 누르면 지워져요.</p>
             <button id="startFoldButton" type="button" class="btn btn-primary btn-lg w-100">접어 보기</button>
           </div>
 
           <!-- 접기 -->
           <div id="foldPanel" class="d-none">
             <h2 class="h5 fw-bold mb-3">전개도 접기</h2>
-            <div id="sliderPanel">
-              <label for="foldSlider" class="form-label d-flex justify-content-between"><span>접은 정도</span><span id="foldPercent">0%</span></label>
-              <input id="foldSlider" type="range" class="form-range mb-2" min="0" max="100" value="0">
-              <button id="playButton" type="button" class="btn btn-primary w-100 mb-2"><i class="bi bi-play-fill"></i> 접기</button>
-            </div>
+            <button id="playButton" type="button" class="btn btn-primary w-100 mb-2 d-none"></button>
             <button id="hintButton" type="button" class="btn btn-warning w-100 mb-2 d-none"></button>
             <div class="d-flex gap-2">
               <button id="replayButton" type="button" class="btn btn-outline-primary flex-fill d-none">다시 보기</button>
@@ -468,8 +464,8 @@
       { sides: 6, name: '정육각형', color: '#c4b5fd', border: '#6d28d9' }
     ];
     const WARNING_COLORS = { color: '#fca5a5', border: '#dc2626' };
-    const SELECTED_COLORS = { color: '#e2e8f0', border: '#0f172a' };
     const MAX_PIECES = 40;
+    const DELETE_GUARD_MS = 350;
     const FOLD_SPEED = 0.35;        // 초당 접는 비율
     const TENSION_RANGE = 0.08;     // 끊기기 직전 긴장 구간
     const FALL_SECONDS = 0.8;
@@ -481,7 +477,7 @@
 
     const state = {
       solid: null, pieceSides: 4, tiles: [], nextId: 1, history: [],
-      selectedId: null, hintIds: new Set(), mode: 'build',
+      lastPlacedTime: 0, hintIds: new Set(), mode: 'build',
       plan: null, progress: 0, targetProgress: 0,
       isBroken: false, breakTime: 0, isReported: false, isHintShown: false
     };
@@ -625,7 +621,6 @@
     function changeTiles(tiles) {
       saveHistory();
       state.tiles = tiles;
-      state.selectedId = null;
       state.hintIds.clear();
       showMessage();
       renderBuild();
@@ -635,19 +630,19 @@
       if (!placement) return;
       if (!placement.isValid) return showMessage('다른 조각과 겹쳐서 붙일 수 없어요.', 'warning');
       if (state.tiles.length >= MAX_PIECES) return showMessage('조각이 너무 많아요.', 'warning');
+      state.lastPlacedTime = performance.now();
       changeTiles([...state.tiles, { id: state.nextId++, points: placement.points }]);
     }
 
-    function deleteSelected() {
-      if (state.mode !== 'build') return;
-      if (state.selectedId === null) return showMessage('지울 조각을 먼저 눌러 주세요.', 'secondary');
-      changeTiles(state.tiles.filter(tile => tile.id !== state.selectedId));
+    function deleteTile(tile) {
+      // 연속으로 눌러 방금 붙인 조각이 지워지는 것을 막음
+      if (performance.now() - state.lastPlacedTime < DELETE_GUARD_MS) return;
+      changeTiles(state.tiles.filter(other => other !== tile));
     }
 
     function undo() {
       if (state.mode !== 'build' || !state.history.length) return;
       state.tiles = state.history.pop();
-      state.selectedId = null;
       state.hintIds.clear();
       showMessage();
       renderBuild();
@@ -659,7 +654,7 @@
       clearLayer(ghostLayer);
       clearLayer(effectLayer);
       state.tiles.forEach(tile => {
-        const colors = tile.id === state.selectedId ? SELECTED_COLORS : state.hintIds.has(tile.id) ? WARNING_COLORS : pieceOf(tile.points.length);
+        const colors = state.hintIds.has(tile.id) ? WARNING_COLORS : pieceOf(tile.points.length);
         tileLayer.add(createTileMesh(tile.points, colors));
       });
       getFreeEdges().forEach(({ tile, edge }) => {
@@ -672,7 +667,6 @@
       byId('boardHint').classList.toggle('d-none', state.tiles.length > 0);
       byId('pieceCount').textContent = `조각 ${state.tiles.length}개`;
       byId('undoButton').disabled = !state.history.length;
-      byId('deleteButton').disabled = state.selectedId === null;
       byId('clearButton').disabled = !state.tiles.length;
       byId('startFoldButton').disabled = !state.tiles.length;
     }
@@ -713,13 +707,15 @@
       const point = getBoardPoint(event);
       if (!point) return;
       const tile = findTileAt(point);
-      if (!tile) return placeTile(findPlacement(point));
-      state.selectedId = state.selectedId === tile.id ? null : tile.id;
-      renderBuild();
+      if (tile) deleteTile(tile);
+      else placeTile(findPlacement(point));
     });
-    function previewAt(event) {
-      const point = getBoardPoint(event);
-      showGhost(point && !findTileAt(point) ? findPlacement(point) : null);
+    // 빈자리에서는 붙일 조각을, 조각 위에서는 지워질 조각을 미리 표시
+    function previewAt(event, canDelete = true) {
+      const point = getBoardPoint(event), tile = point && findTileAt(point);
+      canvas.style.cursor = tile && canDelete ? 'pointer' : '';
+      if (tile) return showGhost(canDelete ? { points: tile.points, isValid: false } : null);
+      showGhost(point && findPlacement(point));
     }
 
     /* ===== 조각 고르기와 끌어 놓기 ===== */
@@ -774,12 +770,12 @@
         }
         dragIcon.style.left = `${event.clientX}px`;
         dragIcon.style.top = `${event.clientY}px`;
-        previewAt(event);
+        previewAt(event, false);
       });
       button.addEventListener('pointerup', event => {
         const point = dragIcon && getBoardPoint(event);
         endDrag();
-        if (point) placeTile(findPlacement(point));
+        if (point && !findTileAt(point)) placeTile(findPlacement(point));
       });
       button.addEventListener('pointercancel', endDrag);
     });
@@ -803,6 +799,7 @@
       byId('foldPanel').classList.remove('d-none');
       clearLayer(markerLayer);
       clearLayer(ghostLayer);
+      canvas.style.cursor = 'grab';
       controls.enabled = true;
       cameraGoal = { phi: 0.95, theta: 0.45 };
       resetFold();
@@ -820,7 +817,6 @@
       byId('hintButton').classList.add('d-none');
       showHint(false);
       byId('editButton').textContent = '전개도로 돌아가기';
-      byId('foldSlider').disabled = byId('playButton').disabled = false;
       showMessage();
       updateFoldScene();
     }
@@ -829,8 +825,8 @@
       if (state.mode !== 'fold') return;
       state.hintIds = new Set(state.isBroken ? state.plan.breakEvent.tiles.map(index => state.tiles[index].id) : []);
       state.mode = 'build';
-      state.selectedId = null;
       controls.enabled = controls.autoRotate = false;
+      canvas.style.cursor = '';
       cameraGoal = { phi: 0.001, theta: 0 };
       byId('buildPanel').classList.remove('d-none');
       byId('foldPanel').classList.add('d-none');
@@ -860,7 +856,6 @@
         mismatch: '모양이 다른 조각이 섞여 있어요. 정다면체는 모든 면이 합동이에요.'
       };
       showMessage(`툭! 끊어졌어요. ${reasons[breakEvent.reason]}`, 'danger');
-      byId('foldSlider').disabled = byId('playButton').disabled = true;
       byId('replayButton').classList.remove('d-none');
       byId('editButton').textContent = '고치러 가기';
       if (navigator.vibrate) navigator.vibrate(60);
@@ -932,9 +927,8 @@
       if (state.isHintShown && state.progress > 0.999) plan.missing.forEach(addHintFace);
 
       byId('playButton').innerHTML = state.progress > 0.999 ? '<i class="bi bi-arrows-angle-expand"></i> 펼치기' : '<i class="bi bi-play-fill"></i> 접기';
-      const percent = Math.round(state.progress * 100);
-      byId('foldPercent').textContent = `${percent}%`;
-      if (document.activeElement !== byId('foldSlider') || state.progress === state.targetProgress) byId('foldSlider').value = percent;
+      // 접거나 펼치는 중, 끊어진 뒤에는 버튼을 숨김
+      byId('playButton').classList.toggle('d-none', isBroken || state.progress !== state.targetProgress);
     }
 
     function advanceFold(seconds) {
@@ -1025,14 +1019,12 @@
 
     /* ===== 버튼 연결 ===== */
     byId('undoButton').addEventListener('click', undo);
-    byId('deleteButton').addEventListener('click', deleteSelected);
     byId('clearButton').addEventListener('click', () => changeTiles([]));
     byId('startFoldButton').addEventListener('click', startFold);
     byId('editButton').addEventListener('click', returnToBuild);
     byId('newNetButton').addEventListener('click', () => { returnToBuild(); changeTiles([]); });
     byId('playButton').addEventListener('click', () => { state.targetProgress = state.progress > 0.999 ? 0 : 1; });
     byId('replayButton').addEventListener('click', () => { resetFold(); state.targetProgress = 1; });
-    byId('foldSlider').addEventListener('input', event => { state.targetProgress = event.target.value / 100; });
     byId('hintButton').addEventListener('click', () => { showHint(!state.isHintShown); updateFoldScene(); });
     byId('clearFoundButton').addEventListener('click', () => {
       if (!confirm('찾은 전개도 기록을 모두 지울까요?')) return;
@@ -1041,7 +1033,6 @@
       renderFoundNets();
     });
     document.addEventListener('keydown', event => {
-      if (event.key === 'Delete' || event.key === 'Backspace') { if (state.selectedId !== null) deleteSelected(); }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); undo(); }
     });
 
