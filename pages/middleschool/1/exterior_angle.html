@@ -134,6 +134,8 @@
       hoverPoint: null,
       dragIndex: -1,
       dragMoved: false,
+      pressPoint: null,  // 처음 누른 위치 (탭/드래그 구분 기준)
+      isTouch: false,
       closeCandidate: false,
       warningUntil: 0,
       warningTimer: null,
@@ -160,8 +162,13 @@
       };
     }
 
+    // 화면상의 px 길이를 캔버스 좌표 길이로 변환
+    function toLogicalLength(canvas, screenLength) {
+      return screenLength * LOGICAL_WIDTH / canvas.getBoundingClientRect().width;
+    }
+
     function getHitRadius(canvas) {
-      return 18 * LOGICAL_WIDTH / canvas.getBoundingClientRect().width;
+      return toLogicalLength(canvas, 18);
     }
 
     function clamp(value, min, max) {
@@ -571,13 +578,18 @@
     }
 
     /* ---------- 왼쪽 캔버스 조작 ---------- */
+    // 선택 범위 안에서 가장 가까운 꼭짓점 찾기 (터치는 범위를 넓게)
     function findVertexIndex(point) {
-      const hitRadius = getHitRadius(polygonCanvas);
-      for (let index = state.points.length - 1; index >= 0; index--) {
-        const vertex = state.points[index];
-        if (Math.hypot(vertex.x - point.x, vertex.y - point.y) <= hitRadius) return index;
-      }
-      return -1;
+      let nearestIndex = -1;
+      let nearestDistance = toLogicalLength(polygonCanvas, state.isTouch ? 28 : 18);
+      state.points.forEach((vertex, index) => {
+        const distance = getDistance(vertex, point);
+        if (distance <= nearestDistance) {
+          nearestIndex = index;
+          nearestDistance = distance;
+        }
+      });
+      return nearestIndex;
     }
 
     function updateCursor(point) {
@@ -588,6 +600,8 @@
 
     polygonCanvas.addEventListener('pointerdown', event => {
       const point = toLogicalPoint(event, polygonCanvas);
+      state.isTouch = event.pointerType === 'touch';
+      state.pressPoint = point;
       const vertexIndex = findVertexIndex(point);
       polygonCanvas.setPointerCapture(event.pointerId);
 
@@ -611,10 +625,12 @@
 
     polygonCanvas.addEventListener('pointermove', event => {
       const point = toLogicalPoint(event, polygonCanvas);
+      state.isTouch = event.pointerType === 'touch';
       state.hoverPoint = point;
       if (state.dragIndex >= 0) {
         const vertex = state.points[state.dragIndex];
-        if (Math.hypot(vertex.x - point.x, vertex.y - point.y) > 2) state.dragMoved = true;
+        const dragThreshold = toLogicalLength(polygonCanvas, state.isTouch ? 10 : 2);
+        if (getDistance(state.pressPoint, point) > dragThreshold) state.dragMoved = true;
         if (state.dragMoved) {
           const movedPoint = { x: clamp(point.x, 10, LOGICAL_WIDTH - 10), y: clamp(point.y, 10, LOGICAL_HEIGHT - 10) };
           const candidatePoints = state.points.map((existing, index) => index === state.dragIndex ? movedPoint : existing);
