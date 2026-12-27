@@ -119,19 +119,12 @@
           <!-- 접기 -->
           <div id="foldPanel" class="d-none">
             <h2 class="h5 fw-bold mb-3">전개도 접기</h2>
-            <div id="predictionPanel">
-              <p class="mb-2">이 전개도는 어떻게 될까요?</p>
-              <div class="d-grid gap-2 mb-3">
-                <button type="button" class="btn btn-outline-primary" data-prediction="fold">접힐 것 같아요</button>
-                <button type="button" class="btn btn-outline-primary" data-prediction="break">끊어질 것 같아요</button>
-                <button type="button" class="btn btn-link btn-sm" data-prediction="">건너뛰기</button>
-              </div>
-            </div>
-            <div id="sliderPanel" class="d-none">
+            <div id="sliderPanel">
               <label for="foldSlider" class="form-label d-flex justify-content-between"><span>접은 정도</span><span id="foldPercent">0%</span></label>
               <input id="foldSlider" type="range" class="form-range mb-2" min="0" max="100" value="0">
               <button id="playButton" type="button" class="btn btn-primary w-100 mb-2"><i class="bi bi-play-fill"></i> 접기</button>
             </div>
+            <button id="hintButton" type="button" class="btn btn-warning w-100 mb-2 d-none"></button>
             <div class="d-flex gap-2">
               <button id="replayButton" type="button" class="btn btn-outline-primary flex-fill d-none">다시 보기</button>
               <button id="editButton" type="button" class="btn btn-outline-secondary flex-fill">전개도로 돌아가기</button>
@@ -489,8 +482,8 @@
     const state = {
       solid: null, pieceSides: 4, tiles: [], nextId: 1, history: [],
       selectedId: null, hintIds: new Set(), mode: 'build',
-      plan: null, prediction: '', progress: 0, targetProgress: 0,
-      isBroken: false, breakTime: 0, isReported: false
+      plan: null, progress: 0, targetProgress: 0,
+      isBroken: false, breakTime: 0, isReported: false, isHintShown: false
     };
 
     /* ===== 3D 장면 ===== */
@@ -573,12 +566,24 @@
       return sprite;
     }
 
-    function addEdgeBar(start, end) {
+    function addEdgeBar(start, end, color = '#dc2626', radius = 0.035) {
       const from = new THREE.Vector3(...start), to = new THREE.Vector3(...end), direction = to.clone().sub(from);
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, direction.length(), 8), new THREE.MeshBasicMaterial({ color: '#dc2626' }));
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, direction.length(), 8), new THREE.MeshBasicMaterial({ color }));
       bar.position.copy(from).add(to).multiplyScalar(0.5);
       bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
       effectLayer.add(bar);
+    }
+
+    // 힌트: 비어 있는 면을 점선 테두리와 옅은 면으로 표시
+    function addHintFace(points) {
+      const geometry = new THREE.BufferGeometry().setFromPoints(points.map(p => new THREE.Vector3(...p)));
+      geometry.setIndex(points.slice(2).flatMap((_, i) => [0, i + 1, i + 2]));
+      effectLayer.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: '#94a3b8', side: THREE.DoubleSide, transparent: true, opacity: 0.15, depthWrite: false })));
+      const dashCount = 5;
+      points.forEach((start, i) => {
+        const direction = subtract(points[(i + 1) % points.length], start);
+        for (let k = 0; k < dashCount; k++) addEdgeBar(add(start, scale(direction, (k + 0.2) / dashCount)), add(start, scale(direction, (k + 0.8) / dashCount)), '#475569', 0.02);
+      });
     }
 
     /* ===== 만들기 ===== */
@@ -794,16 +799,14 @@
       state.solid = solid;
       state.plan = plan;
       state.mode = 'fold';
-      state.prediction = '';
       byId('buildPanel').classList.add('d-none');
       byId('foldPanel').classList.remove('d-none');
-      byId('predictionPanel').classList.remove('d-none');
-      byId('sliderPanel').classList.add('d-none');
       clearLayer(markerLayer);
       clearLayer(ghostLayer);
       controls.enabled = true;
       cameraGoal = { phi: 0.95, theta: 0.45 };
       resetFold();
+      state.targetProgress = 1;
     }
 
     function resetFold() {
@@ -814,16 +817,12 @@
       state.plan.polygons.forEach(points => tileLayer.add(createTileMesh(points, pieceOf(points.length))));
       byId('replayButton').classList.add('d-none');
       byId('newNetButton').classList.add('d-none');
+      byId('hintButton').classList.add('d-none');
+      showHint(false);
       byId('editButton').textContent = '전개도로 돌아가기';
       byId('foldSlider').disabled = byId('playButton').disabled = false;
       showMessage();
       updateFoldScene();
-    }
-
-    function choosePrediction(prediction) {
-      state.prediction = prediction;
-      byId('predictionPanel').classList.add('d-none');
-      byId('sliderPanel').classList.remove('d-none');
     }
 
     function returnToBuild() {
@@ -839,9 +838,9 @@
       renderBuild();
     }
 
-    function getPredictionResult(didFold) {
-      if (!state.prediction) return '';
-      return (state.prediction === 'fold') === didFold ? ' 예상이 맞았어요!' : ' 예상과 달랐네요.';
+    function showHint(isShown) {
+      state.isHintShown = isShown;
+      byId('hintButton').innerHTML = `<i class="bi bi-lightbulb"></i> ${isShown ? '힌트 숨기기' : '힌트 보기'}`;
     }
 
     function breakNet() {
@@ -860,7 +859,7 @@
         overlap: '두 조각이 같은 자리에 오려고 해요.',
         mismatch: '모양이 다른 조각이 섞여 있어요. 정다면체는 모든 면이 합동이에요.'
       };
-      showMessage(`툭! 끊어졌어요. ${reasons[breakEvent.reason]}${getPredictionResult(false)}`, 'danger');
+      showMessage(`툭! 끊어졌어요. ${reasons[breakEvent.reason]}`, 'danger');
       byId('foldSlider').disabled = byId('playButton').disabled = true;
       byId('replayButton').classList.remove('d-none');
       byId('editButton').textContent = '고치러 가기';
@@ -870,7 +869,10 @@
     function finishFold() {
       state.isReported = true;
       const { plan, solid } = state;
-      if (!plan.isSuccess) return showMessage('끊어지지는 않았지만, 아직 빈 면이 있어요.', 'warning');
+      if (!plan.isSuccess) {
+        byId('hintButton').classList.remove('d-none');
+        return showMessage('끊어지지는 않았지만, 아직 빈 면이 있어요. 어떤 입체가 될까요?', 'warning');
+      }
       const code = createNetCode(plan.connections), found = foundNets[solid.id] || (foundNets[solid.id] = []);
       const isNew = !found.some(net => net.code === code);
       if (isNew) {
@@ -878,7 +880,7 @@
         saveFoundNets();
         renderFoundNets();
       }
-      let text = `${solid.name}가 완성됐어요!${getPredictionResult(true)}`;
+      let text = `${solid.name}가 완성됐어요!`;
       if (!isNew) text += ' 이미 찾은 전개도예요.';
       else if (found.length === solid.netGoal && solid.netGoal > 1) text += ` 전개도 ${solid.netGoal}가지를 모두 찾았어요!`;
       showMessage(text, 'success');
@@ -927,14 +929,7 @@
         if (event.link || isBroken) addEdgeBar(...childEdge);
         if (isBroken) effectLayer.add(createSymbol(crossTexture, average([...parentEdge, ...(event.link ? childEdge : [])]), 0.42));
       }
-      if (state.progress > 0.999) plan.missing.forEach(points => {
-        // 이웃 조각의 테두리와 겹치지 않도록 조금 안쪽에 그림
-        const center = average(points), inset = points.map(p => add(center, scale(subtract(p, center), 0.86)));
-        const geometry = new THREE.BufferGeometry().setFromPoints([...inset, inset[0]].map(p => new THREE.Vector3(...p)));
-        const line = new THREE.Line(geometry, new THREE.LineDashedMaterial({ color: '#dc2626', dashSize: 0.09, gapSize: 0.06 }));
-        line.computeLineDistances();
-        effectLayer.add(line);
-      });
+      if (state.isHintShown && state.progress > 0.999) plan.missing.forEach(addHintFace);
 
       byId('playButton').innerHTML = state.progress > 0.999 ? '<i class="bi bi-arrows-angle-expand"></i> 펼치기' : '<i class="bi bi-play-fill"></i> 접기';
       const percent = Math.round(state.progress * 100);
@@ -957,7 +952,7 @@
       updateFoldScene();
       if (state.progress < 1) {
         controls.autoRotate = false;
-        if (state.isReported) { state.isReported = false; showMessage(); byId('newNetButton').classList.add('d-none'); }
+        if (state.isReported) { state.isReported = false; showMessage(); byId('newNetButton').classList.add('d-none'); byId('hintButton').classList.add('d-none'); showHint(false); }
       } else if (!state.isReported) finishFold();
     }
 
@@ -989,6 +984,7 @@
       const ease = reducedMotion ? 1 : 1 - Math.exp(-6 * seconds);
       const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
       viewBox.setFromObject(tileLayer);
+      if (state.mode === 'fold' && state.isHintShown) viewBox.expandByObject(effectLayer);
       if (viewBox.isEmpty()) viewBox.set(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 0, 1));
       viewBox.getSize(viewSize);
       viewBox.getCenter(cameraTarget);
@@ -1037,7 +1033,7 @@
     byId('playButton').addEventListener('click', () => { state.targetProgress = state.progress > 0.999 ? 0 : 1; });
     byId('replayButton').addEventListener('click', () => { resetFold(); state.targetProgress = 1; });
     byId('foldSlider').addEventListener('input', event => { state.targetProgress = event.target.value / 100; });
-    document.querySelectorAll('[data-prediction]').forEach(button => button.addEventListener('click', () => choosePrediction(button.dataset.prediction)));
+    byId('hintButton').addEventListener('click', () => { showHint(!state.isHintShown); updateFoldScene(); });
     byId('clearFoundButton').addEventListener('click', () => {
       if (!confirm('찾은 전개도 기록을 모두 지울까요?')) return;
       foundNets = {};
