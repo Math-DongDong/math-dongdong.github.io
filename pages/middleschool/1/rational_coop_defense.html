@@ -1,0 +1,1913 @@
+<!DOCTYPE html>
+<!--
+  유리수 협동 디펜스 — 3인(부족하면 2인) 랜덤 팀 실시간 협동 (유형 C)
+  · 계산 문제를 풀어 포인트를 모으고, 영웅 소환·강화·합동 메테오로 몬스터를 막습니다.
+  · 진행은 전용 RTDB(basic-operations-defense), 인증·이름표·게스트 승인은 Firestore
+  · 설계: rational_coop_defense-plan.md / 밸런스 값은 아래 RULES 첫머리에 모여 있습니다.
+
+  ⚠ 유형 C 템플릿의 네 곳은 지우지 마세요.
+    ① 하트비트 트랜잭션  ② onDisconnect 해제  ③ 매칭 잠금  ④ 활성 대기자 판정
+-->
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#ffffff">
+    <title>유리수 협동 디펜스</title>
+    <meta name="description" content="정수와 유리수 계산으로 포인트를 모아 친구와 함께 영웅을 소환하고 몬스터를 막는 실시간 협동 디펜스 게임입니다.">
+    <link rel="icon" href="../../../assets/images/mainPage/동동이.jpg" type="image/jpeg">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
+    <link rel="stylesheet" href="../../../css/navbar.css">
+    <link rel="stylesheet" href="../../../css/dashboard.css">
+    <style>
+        .status-dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+        .status-online  { background-color:#198754; }
+        .status-away    { background-color:#ffc107; }
+        .status-offline { background-color:#dc3545; }
+        .status-idle    { background-color:#ced4da; }
+        .col-studentid { display:none; }
+        #admin-players-table.show-sid .col-studentid { display:table-cell; }
+
+        .waiting-spinner { width:60px; height:60px; border:5px solid #e9ecef; border-top-color:#3d7a2a;
+                           border-radius:50%; animation:spin 1s linear infinite; margin:0 auto 16px; }
+        @keyframes spin { to { transform:rotate(360deg); } }
+
+        /* ── 분수·연산 기호 ── */
+        .frac { display:inline-flex; flex-direction:column; vertical-align:middle; line-height:1.1; margin:0 .12em; font-size:.82em; }
+        .frac > span { text-align:center; padding:0 .15em; }
+        .frac > span:first-child { border-bottom:2px solid currentColor; }
+        .op { color:#2f6fdb; margin:0 .1em; }
+
+        /* ── 게임 화면: 전장만 늘고 줄며, 나머지는 고정 높이라 스크롤이 없습니다 ── */
+        html.in-game, body.in-game { overflow:hidden; overscroll-behavior:none; }
+        #game-section { position:fixed; inset:0; z-index:1040; background:#fff; color:#22301c;
+            height:100vh; height:100dvh; overflow:hidden; grid-template-columns:minmax(0, 1fr);
+            grid-template-rows:auto minmax(0, 1fr) auto auto auto; grid-template-areas:"head" "arena" "shop" "question" "keys";
+            padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+            -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+        #game-section button { touch-action:manipulation; -webkit-tap-highlight-color:transparent; font-family:inherit; }
+
+        .g-head { grid-area:head; height:38px; background:#26361f; color:#fff; display:flex; align-items:center;
+                  justify-content:space-between; gap:6px; padding:0 10px; font-size:13px; font-weight:700; white-space:nowrap; }
+        .g-head .danger { color:#ff9c8f; }
+        .g-names { display:flex; gap:4px; min-width:0; }
+        .name-chip { border:2px solid var(--owner); border-radius:12px; padding:0 7px; font-size:12px; line-height:20px; }
+        .name-chip.paid { background:var(--owner); }
+        .name-chip.away { opacity:.45; text-decoration:line-through; }
+
+        #arena { grid-area:arena; position:relative; overflow:hidden; background:#dcbf7e; border-bottom:3px solid #26361f; min-height:0; }
+        #field { position:absolute; inset:36px; display:grid; grid-template:repeat(3, minmax(0, 1fr)) / repeat(6, minmax(0, 1fr));
+                 background:#5d9a45; border-radius:8px; border-bottom:6px solid #7a5230; padding:2px; }
+        .cell { position:relative; border:1px dashed #ffffff38; border-radius:6px; min-width:0; min-height:0;
+                display:flex; align-items:center; justify-content:center; }
+        .cell.g1 { background:#2478c455; } .cell.g2 { background:#7a3fc066; } .cell.g3 { background:#ffd24a77; }
+        .cell img { position:relative; width:100%; height:100%; max-width:84px; max-height:84px; object-fit:contain; }
+        .cell::before { content:''; position:absolute; left:18%; right:18%; bottom:4%; height:16%; border-radius:50%; background:var(--owner, transparent); }
+        .monster { position:absolute; left:0; top:0; width:var(--size); margin:calc(var(--size) / -2) 0 0 calc(var(--size) / -2); will-change:transform; }
+        .monster img { display:block; width:100%; height:var(--size); }
+        .monster .shield { position:absolute; left:-25%; top:-25%; width:150%; height:calc(var(--size) * 1.5); }
+        .monster .hp { height:4px; border-radius:2px; background:#0006; overflow:hidden; margin-top:-2px; }
+        .monster .hp i { display:block; height:100%; background:#e23b2e; transition:width .3s; }
+        .monster.boss { z-index:2; } .monster.boss .hp { height:6px; }
+        .monster.hit img { animation:hit-shake .25s; }
+        @keyframes hit-shake { 25% { transform:translateX(-3px) rotate(-5deg); } 75% { transform:translateX(3px) rotate(5deg); } }
+        #fx { position:absolute; inset:0; z-index:3; pointer-events:none; }
+        #fx img { position:absolute; left:0; top:0; }
+        .pop { position:absolute; font-weight:900; font-size:24px; color:#23631a; -webkit-text-stroke:5px #fff; paint-order:stroke fill; white-space:nowrap; }
+        #arena-toast { position:absolute; left:50%; top:44%; transform:translate(-50%, -50%); z-index:4; max-width:92%; padding:.45rem .9rem;
+                       border-radius:12px; background:#26361fee; color:#fff; font-weight:700; font-size:14px; text-align:center;
+                       word-break:keep-all; opacity:0; transition:opacity .2s; pointer-events:none; }
+        #arena-toast.show { opacity:1; }
+        #hint-box { position:absolute; left:8px; right:8px; bottom:6px; z-index:5; background:#fff8dc; border:2px solid #c98a00;
+                    border-radius:9px; padding:4px 8px; font-size:13px; font-weight:700; word-break:keep-all; }
+        #arena.danger::after { content:''; position:absolute; inset:0; z-index:4; pointer-events:none; box-shadow:inset 0 0 26px 6px #e23b2eaa;
+                               animation:danger-pulse .8s ease-in-out infinite alternate; }
+        @keyframes danger-pulse { from { opacity:.25; } }
+
+        .g-shop { grid-area:shop; display:flex; align-items:center; gap:5px; padding:6px 8px; background:#eef3e8; }
+        #my-points { min-width:46px; font-size:17px; font-weight:800; color:#23631a; white-space:nowrap; font-variant-numeric:tabular-nums; }
+        .shop-btn { flex:1 1 0; min-width:0; height:36px; border:0; border-radius:9px; background:#f2b51d; color:#22301c; font-size:12.5px; font-weight:800;
+                    padding:0 2px; white-space:nowrap; }
+        .shop-btn:disabled { background:#d3dbc9; color:#64705b; }
+        #btn-meteor:not(:disabled) { background:#f0885a; }
+        #btn-meteor.wanted { box-shadow:0 0 0 3px #d9362b; animation:wanted .6s ease-in-out infinite alternate; }
+        @keyframes wanted { to { box-shadow:0 0 0 3px #d9362b33; } }
+
+        .g-question { grid-area:question; padding:6px 12px; text-align:center; }
+        #question-box { height:54px; display:flex; align-items:center; justify-content:center; white-space:pre; font-size:clamp(20px, 6.4vw, 30px); font-weight:700; }
+        #input-box { height:40px; line-height:36px; border:2px solid #3d7a2a; border-radius:10px; font-size:20px; font-weight:800; font-variant-numeric:tabular-nums; }
+        #input-box.locked { background:#f3f4f6; border-color:#9ca3af; color:#6b7280; font-size:15px; }
+        #input-box.shake { animation:hit-shake .25s 2; }
+        #input-box.good { background:#e4f6dc; }
+
+        .g-keys { grid-area:keys; display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:6px;
+                  padding:8px 10px max(12px, env(safe-area-inset-bottom)); background:#eef3e8; }
+        .g-keys button { height:48px; border:1px solid #c6d2bb; border-radius:10px; background:#fff; color:#22301c; font-size:21px; font-weight:700; }
+        .g-keys button:active { background:#dbe7d0; }
+        .g-keys .key-enter { grid-column:span 2; border:0; background:#c8321f; color:#fff; font-size:18px; }
+        .g-keys .key-enter:active { background:#9d2414; }
+
+        #game-cover { position:absolute; inset:0; z-index:10; display:flex; align-items:center; justify-content:center; padding:1rem;
+                      background:rgba(24, 36, 18, .8); text-align:center; overflow:auto; }
+        .result-card { width:100%; max-width:420px; background:#fff; border-radius:20px; padding:1.25rem; word-break:keep-all; }
+
+        /* 가로 화면·PC: 왼쪽 전장, 오른쪽 문제와 키패드 */
+        @media (orientation:landscape) and (max-height:600px), (min-width:992px) {
+            #game-section { grid-template-columns:minmax(0, 1.25fr) minmax(300px, 1fr); grid-template-rows:auto minmax(0, 1fr) auto;
+                            grid-template-areas:"head shop" "arena question" "arena keys"; }
+            #arena { border-bottom:0; }
+            .g-question { display:flex; flex-direction:column; justify-content:center; padding-block:0; }
+        }
+        @media (orientation:landscape) and (max-height:600px) {
+            #question-box { font-size:24px; height:auto; min-height:48px; }
+            .g-keys button { height:clamp(38px, 14vh, 48px); }
+            .g-head, .g-shop { height:44px; }
+        }
+        @media (min-width:992px) and (min-height:601px) {
+            .g-head, .g-shop { height:56px; } .g-head { font-size:17px; padding:0 18px; } .name-chip { font-size:15px; line-height:26px; padding:0 12px; }
+            #my-points { font-size:22px; min-width:70px; } .shop-btn { height:42px; font-size:16px; }
+            #question-box { font-size:44px; height:110px; } #input-box { height:56px; line-height:52px; font-size:28px; width:100%; max-width:420px; margin:0 auto; }
+            .g-keys { padding:16px; gap:10px; } .g-keys button { height:min(76px, 10vh); font-size:26px; } .g-keys .key-enter { font-size:24px; }
+            #arena-toast { font-size:19px; } #hint-box { font-size:18px; padding:8px 14px; }
+        }
+
+        /* ── 교사 대시보드 ── */
+        .team-card { border:1px solid #e2e8f0; border-radius:14px; padding:.75rem .9rem; background:#fff; height:100%; }
+        .team-card.danger { border:2px solid #dc3545; background:#fff5f5; }
+        .team-card.done { background:#f8fafc; }
+        .team-monster { width:34px; height:34px; }
+        .level-row { display:grid; grid-template-columns:9.5rem 1fr 6.5rem; gap:.5rem; align-items:center; font-size:.85rem; }
+        #admin-players-tbody tr { cursor:pointer; }
+
+        @media (prefers-reduced-motion:reduce) {
+            .waiting-spinner, .monster.hit img, #arena.danger::after, #btn-meteor.wanted, #input-box.shake { animation:none; }
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
+</head>
+
+<body>
+    <header>
+        <div id="navbar-placeholder"></div>
+        <script src="../../../js/navbar.js" data-type="middleschool"></script>
+    </header>
+
+    <main class="container py-3">
+        <div class="text-end mb-2"><span class="badge bg-secondary fs-6" id="nav-room-info">대기 중</span></div>
+
+        <!-- ==================== 1. 랜딩 ==================== -->
+        <section id="landing-section" class="section-container active-section text-center py-4">
+            <div class="d-flex justify-content-center gap-2 mb-3" aria-hidden="true">
+                <img src="../../../assets/images/rational_coop_defense/heroes/common_plus_swordsman.svg" width="72" height="72" alt="">
+                <img src="../../../assets/images/rational_coop_defense/heroes/epic_power_pyromancer.svg" width="72" height="72" alt="">
+                <img src="../../../assets/images/rational_coop_defense/heroes/rare_divide_lancer.svg" width="72" height="72" alt="">
+            </div>
+            <h1 class="fw-bold mb-3">유리수 협동 디펜스</h1>
+            <p class="text-muted mb-4">계산으로 포인트를 모아 <b>친구와 함께</b> 영웅을 소환하고 몬스터를 막으세요!</p>
+            <div class="row justify-content-center"><div class="col-md-5"><div id="room-entrance-container"></div></div></div>
+        </section>
+
+        <!-- ==================== 2. 대기실 ==================== -->
+        <section id="waiting-section" class="section-container" style="display:none;">
+            <div class="row justify-content-center">
+                <div class="col-md-6 text-center">
+                    <div class="card shadow-sm border-0 rounded-4 p-4 p-md-5 mb-3">
+                        <h2 class="h3 fw-bold mb-2 text-success" id="waiting-nickname">닉네임</h2>
+                        <p class="fw-bold mb-4" id="waiting-message" role="status" aria-live="polite">팀원을 찾는 중…</p>
+                        <div class="waiting-spinner"></div>
+                        <p class="text-muted small mb-3">화면을 계속 켜 두어야 팀이 만들어집니다.</p>
+                        <div><span class="badge bg-light text-dark border fs-6" id="waiting-count">대기 중: 1명</span></div>
+                    </div>
+                    <div class="card shadow-sm border-0 rounded-4 p-3">
+                        <div class="row text-center fw-bold g-0">
+                            <div class="col-3"><div class="small text-muted">획득</div><span id="my-total-points">0</span>P</div>
+                            <div class="col-3"><div class="small text-muted">정답</div><span id="my-total-solved">0</span></div>
+                            <div class="col-3"><div class="small text-muted">최대 콤보</div><span id="my-total-combo">0</span></div>
+                            <div class="col-3"><div class="small text-muted">승리</div><span id="my-total-wins">0</span></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== 3. 게임 화면 ==================== -->
+        <section id="game-section" style="display:none;" aria-label="게임 화면">
+            <div class="g-head">
+                <span id="wave-label">Wave 1</span>
+                <span class="g-names" id="team-names"></span>
+                <span id="monster-count">👾 0/40</span>
+            </div>
+            <div id="arena">
+                <div id="field"></div>
+                <div id="monsters"></div>
+                <div id="fx" aria-hidden="true"></div>
+                <div id="arena-toast" role="status" aria-live="polite"></div>
+                <div id="hint-box" class="d-none"></div>
+            </div>
+            <div class="g-shop">
+                <span id="my-points">0P</span>
+                <button type="button" class="shop-btn" id="btn-summon">🎲 소환 30</button>
+                <button type="button" class="shop-btn" id="btn-upgrade">⬆️ 강화 50</button>
+                <button type="button" class="shop-btn" id="btn-meteor">☄️ 메테오 40</button>
+            </div>
+            <div class="g-question">
+                <div id="question-box"></div>
+                <div id="input-box" aria-live="off"></div>
+            </div>
+            <div class="g-keys" id="keypad">
+                <button type="button" data-key="1">1</button><button type="button" data-key="2">2</button><button type="button" data-key="3">3</button>
+                <button type="button" data-key="4">4</button><button type="button" data-key="5">5</button><button type="button" data-key="6">6</button>
+                <button type="button" data-key="7">7</button><button type="button" data-key="8">8</button><button type="button" data-key="9">9</button>
+                <button type="button" data-key="0">0</button><button type="button" data-key="-" aria-label="음의 부호">−</button>
+                <button type="button" data-key="/" aria-label="분수선">/</button><button type="button" data-key="DEL" aria-label="지우기 (길게 누르면 모두 지움)">⌫</button>
+                <button type="button" data-key="ENTER" class="key-enter">확인</button>
+            </div>
+            <div id="game-cover" class="d-none"></div>
+        </section>
+
+        <!-- ==================== 4. 교사 대시보드 ==================== -->
+        <section id="admin-section" class="section-container" style="display:none;">
+            <div class="admin-card mb-4">
+                <div id="dash-header-placeholder"></div>
+                <script src="../../../js/dashboard-header.js?v=4.2" data-title="유리수 협동 디펜스 대시보드" data-export="true"
+                    data-select-id="admin-room-select"></script>
+
+                <div id="pendingGuestsContainer" class="mb-3"></div>
+
+                <div id="admin-body" class="d-none">
+                    <!-- 진행 제어 -->
+                    <div class="dash-stat-box mb-3 d-flex flex-wrap align-items-center gap-2">
+                        <span class="badge fs-6" id="admin-status">-</span>
+                        <button type="button" class="btn btn-success fw-bold" id="btn-start">▶ 디펜스 시작</button>
+                        <button type="button" class="btn btn-warning fw-bold" id="btn-pause">⏸ 일시정지</button>
+                        <button type="button" class="btn btn-outline-danger fw-bold" id="btn-end">⏹ 전체 종료</button>
+                        <div class="form-check form-switch ms-lg-2 mb-0">
+                            <input class="form-check-input" type="checkbox" role="switch" id="toggle-solo">
+                            <label class="form-check-label fw-bold" for="toggle-solo">혼자하기 허용</label>
+                        </div>
+                        <div class="ms-lg-auto d-flex flex-wrap gap-2">
+                            <span class="badge bg-light text-dark border fs-6" id="admin-topic">-</span>
+                            <span class="badge bg-light text-dark border fs-6" id="admin-room-mode">-</span>
+                        </div>
+                    </div>
+
+                    <!-- 학급 요약 -->
+                    <div class="row g-3 mb-4">
+                        <div class="col-6 col-lg-2"><div class="dash-stat-box h-100 text-center"><div class="small text-muted fw-bold">총 획득 포인트</div><div class="fs-3 fw-bold text-success" id="sum-points">0P</div></div></div>
+                        <div class="col-6 col-lg-2"><div class="dash-stat-box h-100 text-center"><div class="small text-muted fw-bold">평균 정답률</div><div class="fs-3 fw-bold text-primary" id="sum-accuracy">-</div></div></div>
+                        <div class="col-12 col-lg-8"><div class="dash-stat-box h-100">
+                            <div class="d-flex flex-wrap justify-content-between gap-1 mb-2"><span class="small text-muted fw-bold">단계별 학급 정답률</span><span class="small fw-bold text-danger" id="sum-weak"></span></div>
+                            <div id="sum-levels" class="d-grid gap-1"></div></div></div>
+                    </div>
+
+                    <!-- 팀 현황 -->
+                    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                        <h3 class="h5 fw-bold mb-0">🛡️ 팀 현황</h3>
+                        <div class="d-flex gap-2"><span class="badge bg-secondary fs-6" id="admin-waiting">대기 0명</span><span class="badge bg-success fs-6" id="admin-teams-count">진행 0팀</span></div>
+                    </div>
+                    <div class="row g-2 mb-4" id="admin-teams"></div>
+
+                    <!-- 참가자 -->
+                    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                        <h3 class="h5 fw-bold mb-0">👥 참가자 <span class="small text-muted" id="admin-online"></span></h3>
+                        <div class="form-check form-switch mb-0">
+                            <input class="form-check-input" type="checkbox" id="toggleStudentId">
+                            <label class="form-check-label small fw-bold text-secondary" for="toggleStudentId">학번 표시</label>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-hover text-center align-middle mb-0 text-nowrap" id="admin-players-table">
+                            <thead class="table-light"><tr>
+                                <th>상태</th><th class="col-studentid">학번</th><th>닉네임</th><th>획득 포인트</th><th>정답/시도</th><th>최대 콤보</th><th>승리/판</th><th>관리</th>
+                            </tr></thead>
+                            <tbody id="admin-players-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+                <p class="text-center text-muted py-5 mb-0" id="admin-empty">방을 선택하거나 새로 만들어주세요.</p>
+            </div>
+        </section>
+    </main>
+
+    <!-- 방 설정 -->
+    <div class="modal fade" id="topicModal" tabindex="-1" aria-labelledby="topicModalTitle" aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered"><div class="modal-content rounded-4 border-0 shadow">
+            <div class="modal-header border-0 pb-0"><h2 class="modal-title h5 fw-bold" id="topicModalTitle">출제 범위 선택</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button></div>
+            <div class="modal-body d-grid gap-2">
+                <button type="button" class="btn btn-outline-success text-start p-3" data-topic="addsub"><b>덧셈·뺄셈</b><br><span class="small">정수·유리수의 덧셈과 뺄셈 · 5웨이브 (약 4분)</span></button>
+                <button type="button" class="btn btn-outline-success text-start p-3" data-topic="muldiv"><b>곱셈·나눗셈</b><br><span class="small">곱셈, 거듭제곱, 역수, 혼합 계산 · 6웨이브 (약 5분)</span></button>
+                <button type="button" class="btn btn-outline-success text-start p-3" data-topic="all"><b>정수와 유리수 총력전</b><br><span class="small">덧셈부터 사칙연산 종합까지 · 10웨이브 (약 7분)</span></button>
+                <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" role="switch" id="new-room-solo">
+                    <label class="form-check-label" for="new-room-solo">혼자하기 허용 <span class="small text-muted">(30초 동안 팀원이 없을 때, 나중에 바꿀 수 있어요)</span></label></div>
+            </div>
+        </div></div>
+    </div>
+
+    <!-- 학생 상세 -->
+    <div class="modal fade" id="studentModal" tabindex="-1" aria-labelledby="studentModalTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered"><div class="modal-content rounded-4 border-0 shadow">
+            <div class="modal-header border-0 pb-0"><h2 class="modal-title h5 fw-bold" id="studentModalTitle"></h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button></div>
+            <div class="modal-body"><p class="text-muted small" id="studentModalSummary"></p><div id="studentModalLevels" class="d-grid gap-2"></div></div>
+        </div></div>
+    </div>
+
+    <script type="module">
+        import { rtdbRationalDefense as db, db as fsdb } from "../../../js/firebase-config.js";
+        import {
+            renderRoomEntrance, customAlert, customConfirm, customPrompt, promptRoomMode, showPinResetModal,
+            isValidRtdbKey, rememberEntrance, getRoomDeviceTag, rerollRoomNickname
+        } from "../../../js/room-auth.js?v=4.5";
+        import {
+            rtdbRoom, renderGuestApproval, bindDeleteRoomButton, bindStudentIdToggle,
+            statusBadge, heartbeatStatus, buildSidMap, escapeHtml, safeNumber
+        } from "../../../js/game-kit.js?v=4.7";
+        import {
+            ref, set, get, update, remove, onValue, serverTimestamp, runTransaction, onDisconnect
+        } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-database.js";
+        import {
+            collection, doc, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, serverTimestamp as fsTimestamp
+        } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
+
+        // #region RULES — 화면·DB 와 무관한 게임 규칙 (여기만 떼어 시험할 수 있습니다)
+        // ── 밸런스 값: 수업에서 해 보고 여기만 고치면 됩니다 ──
+        const POINTS = { start: 30, fastBonus: 5, fastMs: 3000 };
+        const COST = { summon: 30, upgrade: 50, meteor: 40, sweep: 60 };
+        const FIELD_LIMIT = 40;            // 이만큼 쌓이면 패배
+        const DANGER_COUNT = 28;           // 이때부터 [긴급 제거]가 열림
+        const SWEEP_COUNT = 3;
+        const CELL_COUNT = 18;             // 필드 6 × 3칸
+        const UPGRADE_MAX = 10, UPGRADE_STEP = 0.1;
+        const METEOR_RATE = 0.2;           // 현재 HP의 20%
+        const SHIELD_HITS = 2, SHIELD_LEAK = 0.3;   // 실드가 있는 동안 영웅 공격은 30%만 통합니다
+        const GRADE_CHANCE = [0.70, 0.22, 0.07, 0.01];
+        const GRADE_DPS = [5, 18, 65, 235];         // 1초 피해. 합성(3명)이 항상 이득이 되도록 3배보다 큽니다
+        const WAVE_MS = 45000, BOSS_WAVE_MS = 100000;
+        const SPAWN_COUNT = 20, SPAWN_MS = 1700;
+        const MID_BOSS_HP = 6, FINAL_BOSS_HP = 26;  // 같은 웨이브 일반 몬스터의 몇 배인지
+        const TICK_MS = 2000;
+        const MAX_GAP_MS = 5000;           // 모두 멈췄다가 이어질 때 한 번에 흐르는 시간의 한도
+        const AWAY_GRACE_MS = 15000;       // 끊긴 팀원을 인원에서 빼기까지의 유예
+        const MAX_TEAM = 3;
+
+        const HEROES = [
+            ['plus_swordsman', 'minus_archer', 'number_mage'],
+            ['times_dualblade', 'divide_lancer', 'fraction_alchemist'],
+            ['power_pyromancer', 'reciprocal_ninja'],
+            ['absolute_guardian', 'zero_archmage']
+        ];
+        // 출제 단계 1~4: plus_minus Lv.1~4 / 5~10: multiply_divide Lv.1~6
+        const LEVELS = [null,
+            { name: '정수의 덧셈', point: 10 }, { name: '덧셈과 뺄셈', point: 12 },
+            { name: '음수의 덧셈·뺄셈', point: 15 }, { name: '유리수의 덧셈·뺄셈', point: 20 },
+            { name: '정수의 곱셈', point: 15 }, { name: '유리수의 곱셈', point: 18 },
+            { name: '거듭제곱', point: 20 }, { name: '나눗셈과 역수', point: 22 },
+            { name: '곱셈·나눗셈 혼합', point: 25 }, { name: '사칙연산 종합', point: 30 }];
+        const LEVEL_COUNT = LEVELS.length - 1;
+        const MONSTERS = {
+            w01_slime: '슬라임', w02_goblin: '고블린 척후병', w03_skeleton: '뼈다귀 전사', w04_sign_wizard: '부호 마법사',
+            w05_orc: '오크 돌격대', w06_shadow_archer: '그림자 궁수', w07_power_golem: '거듭제곱 골렘',
+            w08_reciprocal_drake: '역수 드레이크', w09_dark_knight: '다크 나이트', w10_demon_king: '마왕'
+        };
+        // hp: 1인 기준 일반 몬스터 HP. boss: 보스 그림, final: 최종 보스
+        const wave = (level, minion, hp, boss = null, final = false) => ({ level, minion, hp, boss, final });
+        const TOPICS = {
+            addsub: { name: '덧셈·뺄셈', waves: [
+                wave(1, 'w01_slime', 16), wave(2, 'w02_goblin', 38), wave(3, 'w03_skeleton', 74),
+                wave(4, 'w02_goblin', 109, 'w04_sign_wizard'), wave(4, 'w03_skeleton', 120, 'w10_demon_king', true)] },
+            muldiv: { name: '곱셈·나눗셈', waves: [
+                wave(5, 'w05_orc', 16), wave(6, 'w06_shadow_archer', 40), wave(7, 'w05_orc', 74, 'w07_power_golem'),
+                wave(8, 'w08_reciprocal_drake', 113), wave(9, 'w09_dark_knight', 157), wave(10, 'w09_dark_knight', 196, 'w10_demon_king', true)] },
+            all: { name: '정수와 유리수 총력전', waves: [
+                wave(1, 'w01_slime', 16), wave(2, 'w02_goblin', 38), wave(3, 'w03_skeleton', 74),
+                wave(4, 'w02_goblin', 109, 'w04_sign_wizard'), wave(5, 'w05_orc', 148), wave(6, 'w06_shadow_archer', 191),
+                wave(7, 'w05_orc', 239, 'w07_power_golem'), wave(8, 'w08_reciprocal_drake', 291),
+                wave(9, 'w09_dark_knight', 348), wave(10, 'w09_dark_knight', 400, 'w10_demon_king', true)] }
+        };
+        const topicOf = (key) => TOPICS[key] || TOPICS.all;
+
+        const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+        function shuffle(list) {
+            const out = [...list];
+            for (let i = out.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [out[i], out[j]] = [out[j], out[i]];
+            }
+            return out;
+        }
+
+        // ── 팀 상태 ── (RTDB는 빈 객체·배열을 저장하지 않으므로 읽을 때마다 모양을 채웁니다)
+        function createTeam(order, topicMode, now) {
+            const team = {
+                order, topicMode, phase: 'playing', startedAt: now, lastTickAt: now,
+                wave: 1, waveStartedAt: now, spawned: 0, seq: 0, activeCount: order.length,
+                points: {}, earned: {}, upgrade: 0
+            };
+            order.forEach(n => { team.points[n] = POINTS.start; });
+            return normalizeTeam(team);
+        }
+        function normalizeTeam(t) {
+            t.order = Object.values(t.order || {});
+            ['points', 'earned', 'away', 'left', 'paid', 'heroes', 'monsters', 'settled'].forEach(k => { t[k] = t[k] || {}; });
+            t.events = Object.values(t.events || {});
+            ['wave', 'spawned', 'seq', 'upgrade', 'activeCount', 'waveStartedAt', 'lastTickAt'].forEach(k => { t[k] = Number(t[k]) || 0; });
+            return t;
+        }
+        function activeMembers(t, now) {
+            return t.order.filter(n => !t.left[n] && !(t.away[n] && now - t.away[n] >= AWAY_GRACE_MS));
+        }
+        const waveInfo = (t) => topicOf(t.topicMode).waves[t.wave - 1];
+        const waveCount = (t) => topicOf(t.topicMode).waves.length;
+        const waveLength = (info) => info.final ? BOSS_WAVE_MS : WAVE_MS;
+        const monsterCount = (t) => Object.keys(t.monsters).length;
+        const heroPower = (t, hero) => GRADE_DPS[hero.g] * (1 + t.upgrade * UPGRADE_STEP);
+
+        /** 화면 효과용 기록. 최근 10개만 남기고 seq 로 새 것을 가립니다. */
+        function pushEvent(t, type, data = {}) {
+            t.seq += 1;
+            t.events = [...t.events, { s: t.seq, type, ...data }].slice(-10);
+        }
+        function addMonster(t, kind, hp, spawnAt, boss = 0) {
+            t.seq += 1;
+            const m = { k: kind, h: hp, H: hp, s: spawnAt };
+            if (boss) m.b = boss;                    // 1 중간 보스, 2 최종 보스
+            if (boss === 2) m.sh = SHIELD_HITS;
+            t.monsters[`m${t.seq}`] = m;
+        }
+        const monstersInOrder = (t) => Object.keys(t.monsters).sort((a, b) =>
+            t.monsters[a].s - t.monsters[b].s || Number(a.slice(1)) - Number(b.slice(1)));
+
+        function finishTeam(t, phase, reason, now) {
+            t.phase = phase; t.reason = reason; t.finishedAt = now;
+            t.monsters = {}; t.heroes = {}; t.paid = {}; t.events = [];
+            return t;
+        }
+
+        // ── 학생 행동 ── (되돌려 받은 값이 undefined 면 아무 일도 없었던 것)
+        const comboRate = (combo) => 1 + Math.min(combo, 10) * 0.1;
+        function answerPoints(level, combo, elapsedMs, isTrap) {
+            const base = LEVELS[level].point * (isTrap ? 2 : 1);
+            return Math.round(base * comboRate(combo)) + (elapsedMs <= POINTS.fastMs ? POINTS.fastBonus : 0);
+        }
+        const isMember = (t, nick) => t && t.phase === 'playing' && t.order.includes(nick) && !t.left[nick];
+        function spend(t, nick, cost) {
+            if ((t.points[nick] || 0) < cost) return false;
+            t.points[nick] -= cost;
+            return true;
+        }
+        function applyCorrect(t, nick, points) {
+            if (!isMember(t, nick)) return;
+            t.points[nick] = (t.points[nick] || 0) + points;
+            t.earned[nick] = (t.earned[nick] || 0) + points;
+            return t;
+        }
+        function applyWrong(t, nick, now) {
+            if (!isMember(t, nick)) return;
+            const info = waveInfo(t);
+            addMonster(t, info.minion, info.hp * Math.max(1, t.activeCount), now);
+            pushEvent(t, 'wrong', { by: nick });
+            return t;
+        }
+        /** 트랜잭션은 여러 번 다시 실행될 수 있어, 운(난수)은 미리 뽑아 넘깁니다. */
+        const rollLuck = () => Array.from({ length: 6 }, () => Math.random());
+        function gradeFromLuck(x) {
+            let sum = 0;
+            for (let g = 0; g < GRADE_CHANCE.length; g++) { sum += GRADE_CHANCE[g]; if (x < sum) return g; }
+            return 0;
+        }
+        const pick = (list, x) => list[Math.min(list.length - 1, Math.floor(x * list.length))];
+        function applySummon(t, nick, luck) {
+            if (!isMember(t, nick)) return;
+            const free = [];
+            for (let i = 0; i < CELL_COUNT; i++) if (!t.heroes[`c${i}`]) free.push(`c${i}`);
+            if (!free.length || !spend(t, nick, COST.summon)) return;
+            const grade = gradeFromLuck(luck[0]);
+            const cell = pick(free, luck[2]);
+            t.heroes[cell] = { k: pick(HEROES[grade], luck[1]), g: grade, o: nick };
+            pushEvent(t, 'summon', { by: nick, c: cell, g: grade, k: t.heroes[cell].k });
+            // 같은 등급·같은 종류 3명 → 다음 등급. 연달아 합쳐질 수 있습니다.
+            for (let step = 3; step < luck.length; step++) {
+                const me = t.heroes[cell];
+                if (me.g >= 3) break;
+                const same = Object.keys(t.heroes).filter(c => t.heroes[c].k === me.k);
+                if (same.length < 3) break;
+                const others = same.filter(c => c !== cell).slice(0, 2);
+                others.forEach(c => { delete t.heroes[c]; });
+                t.heroes[cell] = { k: pick(HEROES[me.g + 1], luck[step]), g: me.g + 1, o: nick };
+                pushEvent(t, 'merge', { by: nick, c: cell, g: me.g + 1, k: t.heroes[cell].k });
+            }
+            return t;
+        }
+        function applyUpgrade(t, nick) {
+            if (!isMember(t, nick) || t.upgrade >= UPGRADE_MAX || !spend(t, nick, COST.upgrade)) return;
+            t.upgrade += 1;
+            pushEvent(t, 'upgrade', { by: nick, n: t.upgrade });
+            return t;
+        }
+        function applySweep(t, nick) {
+            if (!isMember(t, nick) || monsterCount(t) < DANGER_COUNT) return;
+            const targets = monstersInOrder(t).filter(id => !t.monsters[id].b).slice(0, SWEEP_COUNT);
+            if (!targets.length || !spend(t, nick, COST.sweep)) return;
+            targets.forEach(id => { delete t.monsters[id]; });
+            pushEvent(t, 'sweep', { by: nick });
+            return t;
+        }
+        function applyMeteorPay(t, nick, now) {
+            if (!isMember(t, nick) || t.paid[nick] || !spend(t, nick, COST.meteor)) return;
+            t.paid[nick] = true;
+            pushEvent(t, 'paid', { by: nick });
+            fireMeteorIfReady(t, now);
+            return t;
+        }
+        /** 접속 중인 팀원이 모두 냈으면 발동. 안 낸 사람이 나간 경우를 위해 틱에서도 확인합니다. */
+        function fireMeteorIfReady(t, now) {
+            const active = activeMembers(t, now);
+            if (!active.length || !active.every(n => t.paid[n])) return false;
+            Object.keys(t.monsters).forEach(id => {
+                const m = t.monsters[id];
+                if (m.sh > 0) { m.sh -= 1; return; }     // 실드가 있으면 실드만 깎입니다
+                m.h = Math.max(1, Math.round(m.h * (1 - METEOR_RATE)));
+            });
+            pushEvent(t, 'meteor', { by: t.order.filter(n => t.paid[n]).join(',') });
+            t.paid = {};
+            return true;
+        }
+
+        // ── 시간의 흐름 ── 팀 리더 한 명이 2초마다 부릅니다
+        /** pause: { pausedAt, resumedAt } — 일시정지한 만큼 시계를 뒤로 밉니다. */
+        function applyTick(t, now, pause = null) {
+            if (!t || t.phase !== 'playing') return;
+            let gap = now - t.lastTickAt;
+            if (gap < TICK_MS * 0.8) return;             // 다른 팀원이 방금 처리함
+
+            let shift = 0;
+            if (pause?.resumedAt && pause.pausedAt && t.lastTickAt < pause.resumedAt) {
+                shift += pause.resumedAt - Math.max(pause.pausedAt, t.lastTickAt);
+            }
+            if (gap - shift > MAX_GAP_MS) shift = gap - MAX_GAP_MS;   // 모두 자리를 비웠던 시간
+            if (shift > 0) {
+                t.waveStartedAt += shift;
+                Object.values(t.monsters).forEach(m => { m.s += shift; });
+                gap -= shift;
+            }
+            t.lastTickAt = now;
+
+            // 1) 접속 인원: 보스만 남은 비율을 유지한 채 HP를 다시 맞춥니다
+            const active = Math.max(1, activeMembers(t, now).length);
+            if (active !== t.activeCount) {
+                const ratio = active / Math.max(1, t.activeCount);
+                Object.values(t.monsters).filter(m => m.b).forEach(m => {
+                    m.H = Math.round(m.H * ratio); m.h = Math.max(1, Math.round(m.h * ratio));
+                });
+                t.activeCount = active;
+            }
+
+            // 2) 등장
+            const info = waveInfo(t);
+            const due = Math.min(SPAWN_COUNT, Math.floor((now - t.waveStartedAt) / SPAWN_MS) + 1);
+            while (t.spawned < due) {
+                const spawnAt = t.waveStartedAt + t.spawned * SPAWN_MS;
+                const isBoss = info.boss && t.spawned === (info.final ? 0 : 5);
+                if (isBoss) {
+                    addMonster(t, info.boss, info.hp * active * (info.final ? FINAL_BOSS_HP : MID_BOSS_HP), spawnAt, info.final ? 2 : 1);
+                    pushEvent(t, 'boss', { k: info.boss });
+                } else {
+                    addMonster(t, info.minion, info.hp * active, spawnAt);
+                }
+                t.spawned += 1;
+            }
+
+            // 3) 영웅 자동 공격: 앞에 있는(먼저 나온) 몬스터부터, 남은 피해는 다음 몬스터로
+            let damage = Object.values(t.heroes).reduce((sum, h) => sum + heroPower(t, h), 0) * gap / 1000;
+            for (const id of monstersInOrder(t)) {
+                if (damage <= 0) break;
+                const m = t.monsters[id];
+                const rate = m.sh > 0 ? SHIELD_LEAK : 1;
+                const hit = Math.min(m.h, damage * rate);
+                m.h = Math.round((m.h - hit) * 10) / 10;
+                damage -= hit / rate;
+                if (m.h <= 0) delete t.monsters[id];
+            }
+
+            // 4) 메테오 조건 (안 낸 팀원이 나간 경우)
+            if (Object.keys(t.paid).length) fireMeteorIfReady(t, now);
+
+            // 5) 승패와 다음 웨이브
+            if (monsterCount(t) >= FIELD_LIMIT) return finishTeam(t, 'defeat', 'overrun', now);
+            const elapsed = now - t.waveStartedAt;
+            if (info.final) {
+                if (t.spawned > 0 && !Object.values(t.monsters).some(m => m.b === 2)) return finishTeam(t, 'victory', 'boss', now);
+                if (elapsed >= waveLength(info)) return finishTeam(t, 'defeat', 'time', now);
+            } else if (elapsed >= waveLength(info) || (t.spawned >= SPAWN_COUNT && !monsterCount(t))) {
+                t.wave += 1; t.waveStartedAt = now; t.spawned = 0;
+                pushEvent(t, 'wave', { n: t.wave });
+            }
+            return t;
+        }
+
+        // ── 팀 짜기 ── 몇 명 팀을 지금 만들지. 0이면 더 기다립니다.
+        function teamSizeFor(activeCount, waitedMs, allowSolo, waitLimitMs) {
+            const waitedEnough = waitedMs >= waitLimitMs;
+            if (activeCount === 3 || activeCount >= 5) return 3;
+            if (activeCount === 4 || activeCount === 2) return waitedEnough ? 2 : 0;   // 4명은 3+1 대신 2+2
+            if (activeCount === 1) return allowSolo && waitedEnough ? 1 : 0;
+            return 0;
+        }
+
+        // ── 문제 ── plus_minus.html(1~4)·multiply_divide.html(5~10)의 출제 규칙을 그대로 옮겼습니다
+        function gcd(a, b) {
+            a = Math.abs(a); b = Math.abs(b);
+            while (b) { [a, b] = [b, a % b]; }
+            return a;
+        }
+        function simplify(n, d) {
+            if (n === 0) return '0';
+            const g = gcd(n, d);
+            n /= g; d /= g;
+            if (d < 0) { n = -n; d = -d; }
+            return d === 1 ? `${n}` : `${n}/${d}`;
+        }
+        function evaluateFraction(str) {
+            const [n, d = '1'] = String(str).split('/');
+            const value = parseFloat(n) / parseFloat(d);
+            return Number.isFinite(value) ? value : null;
+        }
+        const minus = (v) => String(v).replace(/-/g, '−');
+        const paren = (v, showPlus = false) => v < 0 ? `(${minus(v)})` : (showPlus ? `(+${v})` : `${v}`);
+        const op = (s) => ` <span class="op">${s}</span> `;
+        const fraction = (n, d) => `<span class="frac"><span>${Math.abs(n)}</span><span>${Math.abs(d)}</span></span>`;
+        function fractionTerm(n, d, isFirst) {
+            const core = fraction(n, d);
+            if (n * d > 0) return core;
+            return isFirst ? `−${core}` : `(−${core})`;
+        }
+        const signOf = (v) => v < 0 ? '(−)' : '(+)';
+        const signRule = (a, b) => `부호 규칙: ${signOf(a)} × ${signOf(b)} = ${signOf(a * b)} 입니다.`;
+        const randomSign = () => Math.random() < 0.5 ? 1 : -1;
+
+        /** @returns {{ level, html, answer, hint, isTrap }} hint 는 정답을 알려 주지 않습니다 */
+        function makeQuestion(level) {
+            let html = '', answer = '', hint = '', isTrap = false;
+            if (level === 1) {
+                const a = randomInt(-10, 10), b = randomInt(1, 10);
+                html = `${minus(a)}${op('+')}${b}`; answer = `${a + b}`;
+                if (a < 0) hint = '부호가 다르면 절댓값의 차에, 절댓값이 큰 수의 부호를 붙입니다.';
+            } else if (level === 2) {
+                const a = Math.random() < 0.5 ? randomInt(1, 10) : randomInt(-10, 10), b = randomInt(1, 10);
+                const isAdd = Math.random() < 0.5;
+                html = `${minus(a)}${op(isAdd ? '+' : '−')}${paren(b, !isAdd)}`;
+                answer = `${isAdd ? a + b : a - b}`;
+                if (!isAdd) hint = minus(`${a}-(+${b})은(는) ${a}-${b}과(와) 같습니다.`);
+            } else if (level === 3) {
+                const a = randomInt(-10, 10) || 2, b = randomInt(-10, 10) || -3;
+                const isAdd = Math.random() < 0.5;
+                html = `${minus(a)}${op(isAdd ? '+' : '−')}${paren(b, true)}`;
+                answer = `${isAdd ? a + b : a - b}`;
+                hint = isAdd
+                    ? (a * b > 0 ? '부호가 같으면 절댓값의 합에 공통 부호를 붙입니다.' : '부호가 다르면 절댓값의 차에, 절댓값이 큰 수의 부호를 붙입니다.')
+                    : minus(b < 0 ? `${a}-(${b})은(는) ${a}+${-b}과(와) 같습니다.` : `${a}-(+${b})은(는) ${a}-${b}과(와) 같습니다.`);
+            } else if (level === 4) {
+                const d1 = randomInt(2, 6), d2 = randomInt(2, 6);
+                const n1 = randomInt(1, d1 - 1) * randomSign(), n2 = randomInt(1, d2 - 1) * randomSign();
+                const isAdd = Math.random() < 0.5;
+                html = `${fractionTerm(n1, d1, true)}${op(isAdd ? '+' : '−')}${fractionTerm(n2, d2, false)}`;
+                answer = simplify(isAdd ? n1 * d2 + n2 * d1 : n1 * d2 - n2 * d1, d1 * d2);
+                hint = `분모를 ${d1 * d2 / gcd(d1, d2)}(으)로 통분한 뒤 분자끼리 계산합니다.`;
+            } else if (level === 5) {
+                const a = randomInt(-10, 10) || 3, b = randomInt(-10, 10) || -2;
+                html = `${minus(a)}${op('×')}${paren(b)}`; answer = `${a * b}`; hint = signRule(a, b);
+            } else if (level === 6) {
+                const d1 = randomInt(2, 6), d2 = randomInt(2, 6);
+                const n1 = randomInt(1, d1 - 1) * randomSign(), n2 = randomInt(1, d2 - 1) * randomSign();
+                html = `${fractionTerm(n1, d1, true)}${op('×')}${fractionTerm(n2, d2, false)}`;
+                answer = simplify(n1 * n2, d1 * d2); hint = signRule(n1, n2);
+            } else if (level === 7) {
+                const base = randomInt(2, 5), exp = randomInt(2, 3), type = randomInt(1, 3);
+                if (type === 1) {
+                    html = `(−${base})<sup>${exp}</sup>`; answer = `${Math.pow(-base, exp)}`; isTrap = true;
+                    hint = `(−${base})<sup>${exp}</sup>은 (−${base})를 ${exp}번 곱한 것입니다. 부호도 ${exp}번 곱해요.`;
+                } else if (type === 2) {
+                    html = `−${base}<sup>${exp}</sup>`; answer = `${-Math.pow(base, exp)}`; isTrap = true;
+                    hint = `−${base}<sup>${exp}</sup>은 ${base}<sup>${exp}</sup>을 먼저 구하고 −를 붙인 것입니다.`;
+                } else {
+                    const d = randomInt(2, 4);
+                    html = `(−${fraction(1, d)})<sup>2</sup>`; answer = `1/${d * d}`;
+                    hint = '분수의 거듭제곱은 분자와 분모를 각각 거듭제곱합니다.';
+                }
+            } else if (level === 8) {
+                if (Math.random() < 0.7) {
+                    const d1 = randomInt(2, 5), n1 = randomInt(1, 6) * randomSign();
+                    const d2 = randomInt(2, 5), n2 = randomInt(1, 5) * randomSign();
+                    html = `${fractionTerm(n1, d1, true)}${op('÷')}${fractionTerm(n2, d2, false)}`;
+                    answer = simplify(n1 * d2, d1 * n2);
+                    const sign = n2 < 0 ? '−' : '';
+                    hint = `나눗셈은 역수의 곱셈으로 바꿉니다: ÷ (${sign}${Math.abs(n2)}/${d2}) → × (${sign}${d2}/${Math.abs(n2)})`;
+                } else {
+                    const b = randomInt(2, 8) * randomSign(), q = randomInt(-9, 9) || 2;
+                    html = `${minus(b * q)}${op('÷')}${paren(b)}`; answer = `${q}`;
+                    hint = '부호가 같은 두 수의 나눗셈은 (+), 다른 두 수의 나눗셈은 (−)입니다.';
+                }
+            } else if (level === 9) {
+                const a = randomInt(-5, 5) || 2, b = randomInt(2, 4);
+                if (Math.random() < 0.5) {
+                    html = `${minus(a)}${op('×')}(−${b})<sup>2</sup>`; answer = `${a * b * b}`;
+                    hint = `거듭제곱을 먼저 계산하세요: (−${b})<sup>2</sup> = (−${b}) × (−${b})`;
+                } else {
+                    const c = randomInt(2, 4) * randomSign(), d = randomInt(2, 3);
+                    html = `${minus(a)}${op('×')}${fraction(1, d)}${op('÷')}(${c > 0 ? '+' : ''}${minus(c)})`;
+                    answer = simplify(a, d * c);
+                    hint = '곱셈과 나눗셈은 앞에서부터 차례대로, 나눗셈은 역수의 곱셈으로 바꿔 계산하세요.';
+                }
+            } else {
+                const a = randomInt(-5, 5), b = randomInt(-4, 4) || 3, c = randomInt(2, 4);
+                if (Math.random() < 0.5) {
+                    html = `${minus(a)}${op('+')}${paren(b, true)}${op('×')}${c}`; answer = `${a + b * c}`;
+                    hint = `계산 순서: 곱셈 ${paren(b, true)} × ${c}을(를) 덧셈보다 먼저 계산합니다.`;
+                } else {
+                    html = `${minus(a)}${op('−')}${paren(b * c, true)}${op('÷')}(+${c})`; answer = `${a - b}`;
+                    hint = `계산 순서: 나눗셈 ${paren(b * c, true)} ÷ (+${c})을(를) 뺄셈보다 먼저 계산합니다.`;
+                }
+            }
+            return { level, html, answer, hint, isTrap };
+        }
+        /** 지금 웨이브 60%, 앞 웨이브 복습 40% */
+        function pickLevel(topicMode, waveNo) {
+            const waves = topicOf(topicMode).waves;
+            const current = waves[Math.min(waveNo, waves.length) - 1].level;
+            const first = waves[0].level;
+            return current > first && Math.random() < 0.4 ? randomInt(first, current - 1) : current;
+        }
+        // #endregion RULES
+
+        // =====================================================================
+        // 설정
+        // =====================================================================
+        const HEARTBEAT_MS = 10000;
+        const ONLINE_MS = 40000;           // 입장 시 같은 이름이 지금 접속 중인지 판정
+        const WAITER_STALE_MS = 25000;     // 대기열 생존 신호 신선도
+        const MATCH_LOCK_MS = 3000;
+        const NICK_RETRY = 5;
+        const WAIT_LIMIT_MS = 30000;       // 3명이 안 모일 때 2인(또는 혼자)으로 바꾸기까지
+        const LEADER_STALE_MS = 5000;      // 팀 리더 화면이 멈추면 다음 팀원이 이어받음
+        const REJOIN_LIMIT_MS = 600000;    // 이보다 오래 멈춘 팀에는 다시 들어가지 않음
+        const WRONG_LOCK_MS = 1500;
+        const WRONG_LIMIT = 3;             // 같은 문제를 이만큼 틀리면 정답을 보여 주고 넘어감
+        const LOOP_MS = 26000;             // 몬스터가 길을 한 바퀴 도는 시간
+        const MAX_SHOTS = 12;              // 동시에 띄우는 발사체 수
+        const OWNER_COLORS = ['#2f6fdb', '#c2561c', '#8a45c4'];
+        const GRADE_NAMES = ['일반', '희귀', '영웅', '전설'];
+        const GRADE_KEYS = ['common', 'rare', 'epic', 'legend'];
+        const ASSETS = '../../../assets/images/rational_coop_defense';
+        const NO_ROTATE = ['number_mage', 'fraction_alchemist', 'absolute_guardian', 'zero_archmage'];   // 숫자·기호가 뒤집히지 않게
+
+        const FS_COLL = "rational_defense_records";
+        const fsRoomDoc = (code) => doc(fsdb, FS_COLL, code);
+        function studentsRef(code) { return collection(fsdb, FS_COLL, code, "students"); }
+        function guestsRef(code) { return collection(fsdb, FS_COLL, code, "guests"); }
+        function nicknamesRef(code) { return collection(fsdb, FS_COLL, code, "nicknames"); }
+
+        const room = rtdbRoom(db, {
+            roomsPath: 'rooms', indexPath: 'room_index',
+            linked: [{ fs: FS_COLL, subs: ['students', 'nicknames', 'guests'] }]
+        });
+
+        // =====================================================================
+        // 상태
+        // =====================================================================
+        let currentRoom = null, currentUser = null, isTeacher = false;
+        let localSessionId = null, isKicked = false, isConnected = false, serverOffset = 0;
+        let roomStatus = 'waiting', roomSettings = {}, roomControl = {};
+        let heartbeatTimer = null, waitingTimer = null, gameTimer = null, frameId = 0, wakeLock = null;
+        let unsubMe = null, unsubRoom = [], unsubWaiting = null, unsubTeamPtr = null, unsubTeam = null;
+        let waitersCache = {}, isMatching = false, lastTeammates = [];
+        let currentTeamId = null, team = null, lastEventSeq = 0, isTicking = false, isSpending = false;
+        let question = null, typed = '', combo = 0, wrongCount = 0, questionAt = 0, isLocked = false;
+        let gameStats = { solved: 0, wrong: 0, maxCombo: 0 };
+
+        function $(id) { return document.getElementById(id); }
+        const serverNow = () => Date.now() + serverOffset;
+        const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+        /** 이름표에 넣을 짧은 이름: '용감한 사자' → '사자' */
+        const shortName = (nick) => nick === currentUser ? '나' : String(nick).trim().split(/\s+/).pop().slice(0, 3);
+        const heroImage = (h) => {
+            const g = safeNumber(h.g);
+            return HEROES[g]?.includes(h.k) ? `${ASSETS}/heroes/${GRADE_KEYS[g]}_${h.k}.svg` : '';
+        };
+        const monsterImage = (kind) => Object.hasOwn(MONSTERS, kind) ? `${ASSETS}/monsters/${kind}.svg` : `${ASSETS}/monsters/w01_slime.svg`;
+
+        function showSection(id) {
+            ['landing-section', 'waiting-section', 'game-section', 'admin-section']
+                .forEach(s => { $(s).style.display = 'none'; });
+            const inGame = id === 'game-section';
+            $(id).style.display = inGame ? 'grid' : 'block';
+            document.body.classList.toggle('in-game', inGame);
+            document.documentElement.classList.toggle('in-game', inGame);
+            window.GameScreen?.setPlaying(inGame);   // 게임 중 네비바 숨김 (navbar.js)
+        }
+        const roomPath = (path) => ref(db, `rooms/${currentRoom}/${path}`);
+        const playerRef = (nick = currentUser) => roomPath(`players/${nick}`);
+        const waitRef = () => roomPath(`waiting/${currentUser}`);
+        const teamRef = (id) => roomPath(`teams/${id}`);
+        const myAwayRef = (id) => roomPath(`teams/${id}/away/${currentUser}`);
+
+        onValue(ref(db, '.info/serverTimeOffset'), s => { serverOffset = s.val() || 0; });
+
+        // 대기·게임 중에는 휴대폰 화면이 꺼지지 않게 합니다
+        async function keepScreenOn() {
+            if (!('wakeLock' in navigator) || document.hidden || !currentRoom || wakeLock) return;
+            try {
+                wakeLock = await navigator.wakeLock.request('screen');
+                wakeLock.addEventListener('release', () => { wakeLock = null; });
+            } catch (e) { }
+        }
+        document.addEventListener('visibilitychange', keepScreenOn);
+
+        // ★ onDisconnect 예약은 끊길 때 한 번 쓰이고 사라집니다. 다시 연결될 때마다 새로 겁니다.
+        onValue(ref(db, '.info/connected'), async (snap) => {
+            isConnected = snap.val() === true;
+            if (!currentRoom || !currentUser || isKicked) return;
+            if (!isConnected) { if (currentTeamId) showToast('📶 연결이 끊겼어요. 다시 연결하는 중…', 60000); return; }
+            try {
+                await armPlayerDisconnect();
+                await beat();
+                if (currentTeamId && team?.phase === 'playing') {
+                    await returnToTeam(currentTeamId);
+                    showToast('다시 연결되었어요!');
+                } else if ($('waiting-section').style.display === 'block') {
+                    await joinQueue();
+                }
+            } catch (e) { console.warn('재접속 처리 실패:', e); }
+        });
+
+        // =====================================================================
+        // 1. 방 입장
+        // =====================================================================
+        window.GameScreen?.watchJoin('room-entrance-container');   // [입장] 클릭 때 전체화면 (navbar.js)
+        renderRoomEntrance('room-entrance-container', {
+            joinBtnText: "방 입장하기",
+            guideTitle: "유리수 협동 디펜스 — 게임 방법",
+            guideSlides: [
+                { src: `${ASSETS}/guide/1_points.png`, alt: '문제를 풀어 포인트를 얻는 화면', title: '1. 계산해서 포인트 모으기',
+                  desc: '정답을 맞히면 포인트를 얻습니다. 연속으로 맞히거나 빨리 풀면 더 많이 받아요. 분수는 -1/6처럼 기약분수로 입력합니다.' },
+                { src: `${ASSETS}/guide/2_summon.png`, alt: '영웅을 소환한 화면', title: '2. 영웅 소환과 강화',
+                  desc: '30P로 영웅을 소환하면 자동으로 공격합니다. 같은 영웅 3명이 모이면 더 강한 영웅으로 합쳐져요. 50P 강화는 팀 전체의 공격력을 올립니다.' },
+                { src: `${ASSETS}/guide/3_meteor.png`, alt: '팀원이 메테오를 준비한 화면', title: '3. 합동 메테오',
+                  desc: '팀원이 모두 40P씩 내면 모든 몬스터를 공격합니다. 위쪽 이름표에 ☄️가 있으면 이미 낸 친구예요. 마왕의 실드도 메테오로 깨뜨립니다.' },
+                { src: `${ASSETS}/guide/4_danger.png`, alt: '몬스터가 많이 쌓인 화면', title: '4. 40마리가 되기 전에!',
+                  desc: '몬스터가 40마리 쌓이면 패배합니다. 틀리면 몬스터가 1마리 더 나와요. 마지막 웨이브의 마왕을 잡으면 승리!' }
+            ],
+
+            // 방 존재 확인은 RTDB의 status 한 칸, 모드 판정은 Firestore 방 문서
+            getRoomData: async (code) => {
+                if (!(await room.exists(code, 'status'))) return null;
+                try {
+                    const snap = await getDoc(fsRoomDoc(code));
+                    if (snap.exists()) return snap.data();
+                } catch (e) { }
+                return { roomMode: 'quick' };
+            },
+            studentsCollectionRef: studentsRef,
+
+            onJoin: async (code, nickname, authInfo) => {
+                if (!isValidRtdbKey(nickname)) {
+                    return await customAlert('입장 실패', '닉네임에 사용할 수 없는 문자가 들어 있습니다.');
+                }
+                localSessionId = Date.now().toString() + Math.random().toString(36).slice(2, 6);
+                isKicked = false;
+
+                const myDevice = await getRoomDeviceTag(code);
+                let joined = false, previousTeamId = null;
+
+                for (let i = 0; i < NICK_RETRY && !joined; i++) {
+                    const pRef = ref(db, `rooms/${code}/players/${nickname}`);
+                    const snap = await get(pRef);
+                    if (snap.exists()) {
+                        const p = snap.val();
+                        const gap = serverNow() - safeNumber(p.lastHeartbeat);
+                        const online = p.status && p.status !== 'offline' && gap < ONLINE_MS;
+                        if (!p.deviceId || p.deviceId !== myDevice) {
+                            if (online) { nickname = rerollRoomNickname(code, nickname); continue; }
+                            const ok = await customConfirm('내 기록이 맞나요?',
+                                `<b>${escapeHtml(nickname)}</b> 이름으로 남아 있는 기록이 있습니다.<br><br>` +
+                                `내가 다른 기기에서 쓰던 이름이면 <b>[확인]</b>을 눌러 이어받으세요.<br><br>` +
+                                `<b class="text-danger">처음 들어온 것이라면</b> [취소]를 누르세요.`);
+                            if (!ok) { nickname = rerollRoomNickname(code, nickname); continue; }
+                        }
+                        previousTeamId = p.currentTeam || null;
+                        lastTeammates = Object.values(p.lastTeammates || {});
+                        await update(pRef, {
+                            status: 'online', lastHeartbeat: serverTimestamp(), sessionId: localSessionId, deviceId: myDevice
+                        });
+                    } else {
+                        lastTeammates = [];
+                        await set(pRef, {
+                            nickname, status: 'online', earnedPoints: 0, solved: 0, wrong: 0, maxCombo: 0, plays: 0, wins: 0,
+                            lastHeartbeat: serverTimestamp(), joinedAt: serverTimestamp(), sessionId: localSessionId, deviceId: myDevice
+                        });
+                    }
+                    joined = true;
+                }
+                if (!joined) return await customAlert('입장 실패', '이름을 배정하지 못했습니다.<br>잠시 후 다시 시도해주세요.');
+
+                currentRoom = code;
+                currentUser = nickname;
+
+                // ★ 학번은 Firestore students 문서에만 둡니다 (RTDB는 학생도 읽습니다).
+                if (authInfo?.studentId) {
+                    setDoc(doc(studentsRef(code), nickname), {
+                        nickname, studentId: authInfo.studentId,
+                        ...(authInfo.school ? { school: authInfo.school } : {}),
+                        status: 'online', isGuest: !!authInfo.isGuest, updatedAt: fsTimestamp()
+                    }, { merge: true }).catch(() => { });
+                }
+
+                rememberEntrance(code, nickname);
+                $('nav-room-info').textContent = `${code}번 방 (${nickname})`;
+                $('waiting-nickname').textContent = nickname;
+
+                subscribeSession();
+                await subscribeRoom();
+                await startHeartbeat();
+
+                // 새로고침·끊김으로 나갔던 학생은 하던 팀으로 돌아갑니다 (새 학생의 중간 합류는 없습니다)
+                if (previousTeamId) {
+                    const snap = await get(teamRef(previousTeamId)).catch(() => null);
+                    const t = snap?.exists() ? normalizeTeam(snap.val()) : null;
+                    if (isMember(t, nickname) && serverNow() - t.lastTickAt < REJOIN_LIMIT_MS) {
+                        startTeam(previousTeamId, t);
+                        await returnToTeam(previousTeamId).catch(() => { });
+                        return;
+                    }
+                }
+                enterWaitingRoom();
+            },
+
+            onAdminSuccess: () => {
+                isTeacher = true;
+                $('nav-room-info').textContent = '대시보드 (교사)';
+                showSection('admin-section');
+                loadRooms();
+            }
+        });
+
+        // =====================================================================
+        // 2. 세션 · 하트비트   ① ② 를 지우지 마세요
+        // =====================================================================
+        function subscribeSession() {
+            if (unsubMe) unsubMe();
+            unsubMe = onValue(playerRef(), (snap) => {
+                if (!currentRoom || isTeacher || isKicked) return;
+                if (!snap.exists()) {
+                    isKicked = true; cleanupAll();
+                    customAlert('안내', '방에서 나가게 되었습니다.').then(() => location.reload());
+                    return;
+                }
+                const p = snap.val();
+                if (p.sessionId && p.sessionId !== localSessionId) {
+                    isKicked = true; cleanupAll();
+                    customAlert('중복 접속', '다른 기기에서 같은 이름으로 접속하여<br>이 화면의 연결이 끊어졌습니다.')
+                        .then(() => location.reload());
+                    return;
+                }
+                $('my-total-points').textContent = safeNumber(p.earnedPoints);
+                $('my-total-solved').textContent = safeNumber(p.solved);
+                $('my-total-combo').textContent = safeNumber(p.maxCombo);
+                $('my-total-wins').textContent = safeNumber(p.wins);
+            });
+        }
+
+        /** 방 상태(시작·일시정지·종료)와 설정. 첫 값을 받은 뒤에 넘어갑니다. */
+        function subscribeRoom() {
+            unsubRoom.forEach(u => u());
+            const watch = (path, apply) => new Promise(resolve => {
+                unsubRoom.push(onValue(roomPath(path), (snap) => { apply(snap.val()); onRoomChanged(); resolve(); }, () => resolve()));
+            });
+            unsubRoom = [];
+            return Promise.all([
+                watch('status', v => { roomStatus = v || 'waiting'; }),
+                watch('settings', v => { roomSettings = v || {}; }),
+                watch('control', v => { roomControl = v || {}; })
+            ]);
+        }
+        function onRoomChanged() {
+            updateWaitingMessage();
+            if (!currentTeamId || team?.phase !== 'playing') return;
+            if (roomStatus === 'ended') {
+                changeTeam(t => t.phase === 'playing' ? finishTeam(t, 'ended', 'teacher', serverNow()) : undefined);
+            }
+            renderPause();
+        }
+
+        async function startHeartbeat() {
+            if (heartbeatTimer) clearInterval(heartbeatTimer);
+            await armPlayerDisconnect();
+            keepScreenOn();
+            beat();
+            heartbeatTimer = setInterval(beat, HEARTBEAT_MS);
+            document.removeEventListener('visibilitychange', beat);
+            document.addEventListener('visibilitychange', beat);
+        }
+        async function armPlayerDisconnect() {
+            // currentTeam 은 남겨 둡니다. 새로고침한 학생이 하던 팀으로 돌아가는 데 씁니다.
+            try { await onDisconnect(playerRef()).update({ status: 'offline' }); } catch (e) { }
+        }
+
+        // ① 내 칸은 항상 트랜잭션으로 고칩니다 — 강퇴로 지워진 노드를 되살리지 않습니다.
+        async function changePlayer(updater) {
+            if (!currentRoom || !currentUser || isKicked) return;
+            try {
+                await runTransaction(playerRef(), (cur) => {
+                    if (cur === null) return null;
+                    updater(cur);
+                    return cur;
+                });
+            } catch (e) { console.warn('내 기록 갱신 실패:', e); }
+        }
+        async function beat() {
+            await changePlayer(p => { p.lastHeartbeat = serverNow(); p.status = document.hidden ? 'away' : 'online'; });
+            if (!isKicked && currentRoom && $('waiting-section').style.display === 'block') {
+                update(waitRef(), { alive: serverTimestamp(), visible: !document.hidden }).catch(() => { });
+            }
+        }
+
+        // ② 물러날 때 onDisconnect 예약을 반드시 취소합니다.
+        function cleanupAll() {
+            if (currentRoom && currentUser) {
+                [playerRef(), waitRef(), currentTeamId && myAwayRef(currentTeamId)].filter(Boolean)
+                    .forEach(r => { onDisconnect(r).cancel().catch(() => { }); });
+            }
+            clearInterval(heartbeatTimer); clearInterval(waitingTimer); stopGameLoop();
+            [unsubMe, unsubWaiting, unsubTeamPtr, unsubTeam, ...unsubRoom].forEach(u => { if (u) u(); });
+            unsubMe = unsubWaiting = unsubTeamPtr = unsubTeam = null; unsubRoom = [];
+            document.removeEventListener('visibilitychange', beat);
+        }
+
+        // =====================================================================
+        // 3. 대기실 · 팀 배정   ③ ④ 를 지우지 마세요
+        // =====================================================================
+        async function enterWaitingRoom() {
+            if (isKicked) return;
+            stopGameLoop();
+            if (unsubTeam) { unsubTeam(); unsubTeam = null; }
+            currentTeamId = null; team = null;
+            $('game-cover').classList.add('d-none');
+            showSection('waiting-section');
+
+            await changePlayer(p => { delete p.currentTeam; });
+            await joinQueue();
+
+            if (unsubTeamPtr) unsubTeamPtr();
+            unsubTeamPtr = onValue(roomPath(`players/${currentUser}/currentTeam`), async (snap) => {
+                const id = snap.val();
+                if (!id || id === currentTeamId || isKicked) return;
+                const t = await get(teamRef(id));
+                if (t.exists() && t.val().phase === 'playing') startTeam(id, normalizeTeam(t.val()));
+            });
+
+            if (unsubWaiting) unsubWaiting();
+            unsubWaiting = onValue(roomPath('waiting'), (snap) => {
+                waitersCache = snap.val() || {};
+                updateWaitingMessage();
+                attemptMatch();
+            });
+            clearInterval(waitingTimer);
+            waitingTimer = setInterval(() => { updateWaitingMessage(); attemptMatch(); }, 1000);
+        }
+
+        async function joinQueue() {
+            await set(waitRef(), {
+                ts: serverTimestamp(), alive: serverTimestamp(), visible: !document.hidden,
+                last: lastTeammates.length ? lastTeammates : null
+            });
+            onDisconnect(waitRef()).remove().catch(() => { });
+        }
+
+        // ④ 화면을 보고 있고(visible) 생존 신호가 신선한(alive) 사람만 활성 대기자입니다.
+        function isActiveWaiter(w) {
+            if (!w || w.visible !== true) return false;
+            return serverNow() - safeNumber(w.alive || w.ts) < WAITER_STALE_MS;
+        }
+        const activeWaiters = (waiters) => Object.keys(waiters).filter(k => isActiveWaiter(waiters[k]))
+            .sort((a, b) => safeNumber(waiters[a].ts) - safeNumber(waiters[b].ts));
+        /** 팀을 찾기 시작한 시각: 대기실에 들어온 때와 선생님이 시작한 때 중 늦은 쪽 */
+        const searchedMs = (w) => serverNow() - Math.max(safeNumber(w?.ts), safeNumber(roomControl.startedAt));
+
+        function updateWaitingMessage() {
+            if ($('waiting-section').style.display !== 'block') return;
+            const active = activeWaiters(waitersCache);
+            $('waiting-count').textContent = `대기 중: ${Object.keys(waitersCache).length}명`;
+            const left = active.length ? Math.max(0, Math.ceil((WAIT_LIMIT_MS - searchedMs(waitersCache[active[0]])) / 1000)) : 0;
+            let text = '팀을 만드는 중…';
+            if (roomStatus === 'waiting') text = '선생님이 시작하면 팀이 만들어져요.';
+            else if (roomStatus === 'paused') text = '선생님이 잠시 멈췄어요.';
+            else if (roomStatus === 'ended') text = '디펜스가 끝났어요. 선생님의 안내를 기다려주세요.';
+            else if (active.length <= 1 && roomSettings.allowSolo) text = left ? `팀원을 찾는 중… ${left}초 뒤 아무도 없으면 혼자 시작해요.` : '혼자 시작하는 중…';
+            else if (active.length <= 1) text = '팀원을 찾는 중… 친구가 들어오면 시작해요.';
+            else if ((active.length === 2 || active.length === 4) && left) text = `팀원을 더 찾는 중… ${left}초 뒤 2인 팀으로 시작해요.`;
+            $('waiting-message').textContent = text;
+        }
+
+        async function attemptMatch() {
+            if (currentTeamId || isMatching || isKicked || !isConnected || roomStatus !== 'playing') return;
+            isMatching = true;
+            let lockHeld = false;
+            const lockRef = roomPath('matchLock');
+            try {
+                const w = waitersCache;
+                const active = activeWaiters(w);
+                if (active[0] !== currentUser) return;    // 가장 오래 기다린 활성 대기자만 진행합니다
+                const size = teamSizeFor(active.length, searchedMs(w[currentUser]), roomSettings.allowSolo === true, WAIT_LIMIT_MS);
+                if (!size) return;
+
+                // 직전 팀원을 되도록 피합니다.
+                const others = active.slice(1);
+                const metBefore = (n) => lastTeammates.includes(n) || Object.values(w[n].last || {}).includes(currentUser);
+                const picked = [...shuffle(others.filter(n => !metBefore(n))), ...shuffle(others.filter(metBefore))].slice(0, size - 1);
+                const members = [currentUser, ...picked];
+
+                // ③ 매칭 잠금
+                const lock = await runTransaction(lockRef, (cur) => {
+                    const now = serverNow();
+                    if (cur && cur.until > now) return;
+                    return { by: currentUser, until: now + MATCH_LOCK_MS };
+                });
+                if (!lock.committed) return;
+                lockHeld = true;
+
+                const fresh = (await get(roomPath('waiting'))).val() || {};
+                if (!members.every(n => isActiveWaiter(fresh[n]))) return;
+                if (size === 1 && activeWaiters(fresh).length > 1) return;   // 그사이 친구가 들어왔으면 함께합니다
+
+                const teamId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                const updates = { matchLock: null };
+                updates[`teams/${teamId}`] = createTeam(shuffle(members), roomSettings.topicMode || 'all', serverNow());
+                members.forEach(nick => {
+                    updates[`waiting/${nick}`] = null;
+                    updates[`players/${nick}/currentTeam`] = teamId;
+                    updates[`players/${nick}/lastTeammates`] = members.filter(n => n !== nick);
+                });
+                await update(ref(db, `rooms/${currentRoom}`), updates);
+                lockHeld = false;
+            } catch (e) {
+                console.warn('팀 배정 실패:', e);
+            } finally {
+                isMatching = false;
+                if (lockHeld) { try { await set(lockRef, null); } catch (e) { } }
+            }
+        }
+
+        // =====================================================================
+        // 4. 디펜스
+        // =====================================================================
+        function startTeam(teamId, firstTeam) {
+            if (currentTeamId) return;
+            currentTeamId = teamId;
+            team = firstTeam;
+            lastEventSeq = team.seq;
+            lastTeammates = team.order.filter(n => n !== currentUser);
+            combo = 0; gameStats = { solved: 0, wrong: 0, maxCombo: 0 };
+
+            clearInterval(waitingTimer);
+            if (unsubWaiting) { unsubWaiting(); unsubWaiting = null; }
+            if (unsubTeamPtr) { unsubTeamPtr(); unsubTeamPtr = null; }
+            onDisconnect(waitRef()).cancel().catch(() => { });
+            remove(waitRef()).catch(() => { });
+
+            $('game-cover').classList.add('d-none');
+            $('monsters').innerHTML = ''; $('fx').innerHTML = ''; monsterNodes.clear();
+            showSection('game-section');
+            keepScreenOn();
+            nextQuestion();
+            armAwayMark(teamId);
+            const mates = lastTeammates.map(shortName).join(' · ');
+            showToast(mates ? `🤝 ${mates}와(과) 한 팀! 30P로 첫 영웅을 소환하세요` : '혼자 도전! 30P로 첫 영웅을 소환하세요', 3500);
+
+            unsubTeam = onValue(teamRef(teamId), (snap) => {
+                if (!snap.exists() || teamId !== currentTeamId) return;
+                const before = team;
+                team = normalizeTeam(snap.val());
+                if (team.phase !== 'playing') { endTeam(teamId); return; }
+                if (team.away[currentUser] && isConnected) returnToTeam(teamId).catch(() => { });   // 늦게 도착한 '끊김' 표시
+                renderTeam(before);
+            });
+            clearInterval(gameTimer);
+            gameTimer = setInterval(maybeTick, 250);
+            cancelAnimationFrame(frameId);
+            frameId = requestAnimationFrame(drawFrame);
+            renderPause();
+        }
+        function stopGameLoop() {
+            clearInterval(gameTimer); gameTimer = null;
+            cancelAnimationFrame(frameId); frameId = 0;
+        }
+        // ② 끊긴 시각만 남깁니다. 15초 안에 돌아오면 아무 일도 없습니다.
+        const armAwayMark = (id) => onDisconnect(myAwayRef(id)).set(serverTimestamp()).catch(() => { });
+        async function returnToTeam(id) {
+            await armAwayMark(id);
+            await remove(myAwayRef(id));
+        }
+
+        /** 팀 상태는 모두 이 트랜잭션으로만 바꿉니다. updater 가 undefined 를 돌려주면 취소됩니다. */
+        async function changeTeam(updater, applyLocally = false) {
+            if (!currentTeamId) return false;
+            try {
+                const result = await runTransaction(teamRef(currentTeamId),
+                    (cur) => cur === null ? null : updater(normalizeTeam(cur)), { applyLocally });
+                return result.committed && result.snapshot.exists();
+            } catch (e) { console.warn('팀 상태 갱신 실패:', e); return false; }
+        }
+
+        /** 접속 중인 첫 팀원이 2초마다 시간을 흘립니다. 그 화면이 멈추면 다음 팀원이 이어받습니다. */
+        function maybeTick() {
+            if (isTicking || !isConnected || roomStatus !== 'playing' || team?.phase !== 'playing') return;
+            const now = serverNow();
+            const order = activeMembers(team, now).indexOf(currentUser);
+            if (order < 0) return;
+            if (now - team.lastTickAt < (order === 0 ? TICK_MS : LEADER_STALE_MS + order * 1000)) return;
+            isTicking = true;
+            changeTeam(t => applyTick(t, serverNow(), roomControl)).finally(() => { isTicking = false; });
+        }
+
+        // ── 그리기 ──
+        const monsterNodes = new Map();
+        const cellsHtml = Array.from({ length: CELL_COUNT }, (_, i) => `<div class="cell" id="cell-${i}"></div>`).join('');
+        $('field').innerHTML = cellsHtml;
+        const ownerColor = (nick) => OWNER_COLORS[Math.max(0, team.order.indexOf(nick)) % OWNER_COLORS.length];
+
+        /** 화면에 쓰는 시각. 일시정지하거나 틱이 멈추면 몬스터도 제자리에 섭니다. */
+        function viewNow() {
+            const now = serverNow();
+            const isPaused = roomStatus === 'paused' || (roomControl.resumedAt > roomControl.pausedAt && team.lastTickAt < roomControl.resumedAt && team.lastTickAt > roomControl.pausedAt - MAX_GAP_MS);
+            return Math.min(isPaused ? safeNumber(roomControl.pausedAt, now) : now, team.lastTickAt + MAX_GAP_MS);
+        }
+
+        function renderTeam(before) {
+            const now = serverNow();
+            const active = activeMembers(team, now);
+            const paidCount = active.filter(n => team.paid[n]).length;
+            const count = monsterCount(team);
+            const isDanger = count >= DANGER_COUNT;
+
+            $('team-names').innerHTML = team.order.filter(n => !team.left[n]).map(n =>
+                `<span class="name-chip${team.paid[n] ? ' paid' : ''}${active.includes(n) ? '' : ' away'}" style="--owner:${ownerColor(n)}">` +
+                `${escapeHtml(shortName(n))}${team.paid[n] ? ' ☄️' : ''}</span>`).join('');
+            $('monster-count').textContent = `👾 ${count}/${FIELD_LIMIT}`;
+            $('monster-count').classList.toggle('danger', isDanger);
+            $('arena').classList.toggle('danger', isDanger);
+
+            for (let i = 0; i < CELL_COUNT; i++) {
+                const cell = $(`cell-${i}`), h = team.heroes[`c${i}`];
+                const key = h ? `${h.k}|${h.o}` : '';
+                if (cell.dataset.key === key) continue;
+                cell.dataset.key = key;
+                cell.className = h ? `cell g${safeNumber(h.g)}` : 'cell';
+                cell.style.setProperty('--owner', h ? ownerColor(h.o) : 'transparent');
+                cell.innerHTML = h && heroImage(h) ? `<img src="${heroImage(h)}" alt="">` : '';
+            }
+
+            renderShop(active, paidCount, isDanger);
+            syncMonsters(before);
+            playNewEvents();
+        }
+
+        function renderShop(active, paidCount, isDanger) {
+            const points = safeNumber(team.points[currentUser]);
+            const isFull = Object.keys(team.heroes).length >= CELL_COUNT;
+            const canAct = !isSpending && roomStatus === 'playing';
+            $('my-points').textContent = `${points}P`;
+
+            const summon = $('btn-summon');
+            summon.textContent = isFull ? '필드 가득' : `🎲 소환 ${COST.summon}`;
+            summon.disabled = !canAct || isFull || points < COST.summon;
+
+            const upgrade = $('btn-upgrade');
+            const isMax = team.upgrade >= UPGRADE_MAX;
+            upgrade.textContent = isDanger ? `🧹 제거 ${COST.sweep}` : isMax ? '강화 완료' : `⬆️ 강화 ${COST.upgrade}`;
+            upgrade.disabled = !canAct || (isDanger ? points < COST.sweep : isMax || points < COST.upgrade);
+
+            const meteor = $('btn-meteor');
+            const isPaid = !!team.paid[currentUser];
+            const isWanted = paidCount > 0 && !isPaid;
+            meteor.textContent = isPaid ? `✔ 준비 ${paidCount}/${active.length}`
+                : isWanted && points < COST.meteor ? `☄️ ${COST.meteor - points}P 부족` : `☄️ 메테오 ${COST.meteor}`;
+            meteor.disabled = !canAct || isPaid || points < COST.meteor;
+            meteor.classList.toggle('wanted', isWanted && points >= COST.meteor);
+        }
+
+        const monsterSize = (m) => m.b === 2 ? 60 : m.b === 1 ? 46 : 30;
+        /** 길을 따라간 위치 (왼쪽 아래에서 출발해 시계 방향). 보스는 커서 필드 쪽으로 겹칩니다. */
+        function monsterPosition(m, now) {
+            const inset = Math.max(18, monsterSize(m) / 2 + 3);
+            const w = arenaSize.w - inset * 2, h = arenaSize.h - inset * 2;
+            let d = (Math.max(0, now - m.s) % LOOP_MS) / LOOP_MS * 2 * (w + h);
+            if (d < h) return { x: inset, y: inset + h - d };
+            d -= h; if (d < w) return { x: inset + d, y: inset };
+            d -= w; if (d < h) return { x: inset + w, y: inset + d };
+            return { x: inset + w - (d - h), y: inset + h };
+        }
+        let arenaSize = { w: 300, h: 200 };
+        new ResizeObserver(([entry]) => { arenaSize = { w: entry.contentRect.width, h: entry.contentRect.height }; }).observe($('arena'));
+
+        function syncMonsters(before) {
+            const ticked = before && before.lastTickAt !== team.lastTickAt && before.wave <= team.wave;
+            const hits = [];
+            for (const [id, m] of Object.entries(team.monsters)) {
+                let node = monsterNodes.get(id);
+                if (!node) {
+                    const el = document.createElement('div');
+                    el.className = m.b ? 'monster boss' : 'monster';
+                    el.style.setProperty('--size', `${monsterSize(m)}px`);
+                    el.innerHTML = `<img src="${monsterImage(m.k)}" alt=""><div class="hp"><i></i></div>`;
+                    $('monsters').appendChild(el);
+                    node = { el, m };
+                    monsterNodes.set(id, node);
+                }
+                if (ticked && before.monsters[id] && m.h < before.monsters[id].h) hits.push(node);
+                node.m = m;
+                node.el.querySelector('.hp i').style.width = `${Math.max(0, Math.min(100, safeNumber(m.h) / Math.max(1, safeNumber(m.H)) * 100))}%`;
+                const shieldKey = m.sh > 0 ? (m.sh >= SHIELD_HITS ? 'boss_shield' : 'boss_shield_crack') : '';
+                if (node.shieldKey !== shieldKey) {
+                    node.shieldKey = shieldKey;
+                    node.el.querySelector('.shield')?.remove();
+                    if (shieldKey) node.el.insertAdjacentHTML('beforeend', `<img class="shield" src="${ASSETS}/effects/${shieldKey}.svg" alt="">`);
+                }
+            }
+            for (const [id, node] of monsterNodes) {
+                if (team.monsters[id] || node.dying) continue;
+                node.dying = true;
+                hits.unshift(node);
+                setTimeout(() => {
+                    const at = monsterPosition(node.m, viewNowSafe());
+                    node.el.remove(); monsterNodes.delete(id);
+                    playEffect('defeat_puff', at.x, at.y, 34, 450);
+                }, 250 + Math.random() * 700);
+            }
+            if (ticked) fireShots(hits);
+        }
+        const viewNowSafe = () => team ? viewNow() : serverNow();
+
+        function drawFrame() {
+            frameId = requestAnimationFrame(drawFrame);
+            if (!team) return;
+            const now = viewNow();
+            monsterNodes.forEach(node => {
+                const at = monsterPosition(node.m, now);
+                node.el.style.transform = `translate3d(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px, 0)`;
+            });
+            const info = waveInfo(team);
+            if (info) {
+                const left = Math.max(0, Math.ceil((waveLength(info) - (now - team.waveStartedAt)) / 1000));
+                const label = `${team.wave}/${waveCount(team)} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+                if ($('wave-label').textContent !== label) $('wave-label').textContent = label;
+            }
+        }
+
+        // ── 효과 ── (움직임은 transform·opacity 만 씁니다)
+        function playEffect(name, x, y, size, duration = 500, { from = 'scale(.5)', to = 'scale(1.15)', delay = 0, rotate = 0 } = {}) {
+            if ($('fx').childElementCount > 40) return;
+            const img = document.createElement('img');
+            img.src = `${ASSETS}/effects/${name}.svg`; img.alt = '';
+            img.style.width = img.style.height = `${size}px`;
+            $('fx').appendChild(img);
+            const base = `translate(${x - size / 2}px, ${y - size / 2}px) rotate(${rotate}deg)`;
+            img.animate([
+                { transform: `${base} ${reducedMotion() ? '' : from}`, opacity: 0 },
+                { opacity: 1, offset: .2 }, { opacity: 1, offset: .7 },
+                { transform: `${base} ${reducedMotion() ? '' : to}`, opacity: 0 }
+            ], { duration, delay, fill: 'both', easing: 'ease-out' }).onfinish = () => img.remove();
+        }
+        function cellCenter(cell) {
+            const i = Number(String(cell).slice(1)), el = $(`cell-${i}`);
+            if (!el) return { x: arenaSize.w / 2, y: arenaSize.h / 2 };
+            const c = el.getBoundingClientRect(), a = $('arena').getBoundingClientRect();
+            return { x: c.left - a.left + c.width / 2, y: c.top - a.top + c.height / 2 };
+        }
+        function fireShots(targets) {
+            const heroes = Object.entries(team.heroes);
+            if (!targets.length || !heroes.length || reducedMotion() || document.hidden) return;
+            shuffle(heroes).slice(0, MAX_SHOTS).forEach(([cell, h], i) => {
+                if (!HEROES[safeNumber(h.g)]?.includes(h.k)) return;
+                const node = targets[i % targets.length], delay = Math.random() * 900, duration = 260;
+                const start = cellCenter(cell);
+                const end = monsterPosition(node.m, viewNow() + delay + duration);
+                const angle = NO_ROTATE.includes(h.k) ? 0 : Math.atan2(end.y - start.y, end.x - start.x) * 180 / Math.PI;
+                const img = document.createElement('img');
+                img.src = `${ASSETS}/effects/shot_${h.k}.svg`; img.alt = '';
+                img.style.width = img.style.height = '26px';
+                $('fx').appendChild(img);
+                img.animate([
+                    { transform: `translate(${start.x - 13}px, ${start.y - 13}px) rotate(${angle}deg)`, opacity: 1 },
+                    { transform: `translate(${end.x - 13}px, ${end.y - 13}px) rotate(${angle}deg)`, opacity: 1 }
+                ], { duration, delay, fill: 'backwards' }).onfinish = () => {
+                    img.remove();
+                    playEffect('hit_spark', end.x, end.y, 26, 220);
+                    node.el.classList.remove('hit'); void node.el.offsetWidth; node.el.classList.add('hit');
+                };
+                img.style.opacity = 0;
+            });
+        }
+        function popText(text, x, y) {
+            const el = document.createElement('div');
+            el.className = 'pop'; el.textContent = text;
+            $('fx').appendChild(el);
+            el.animate([
+                { transform: `translate(${x}px, ${y}px) scale(.7)`, opacity: 0 },
+                { transform: `translate(${x}px, ${y - 14}px) scale(1.1)`, opacity: 1, offset: .25 },
+                { transform: `translate(${x}px, ${y - 46}px)`, opacity: 0 }
+            ], { duration: 1000, easing: 'ease-out' }).onfinish = () => el.remove();
+        }
+        let toastTimer = null;
+        function showToast(text, ms = 2000) {
+            $('arena-toast').textContent = text;
+            $('arena-toast').classList.add('show');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => $('arena-toast').classList.remove('show'), ms);
+        }
+
+        function playNewEvents() {
+            const fresh = team.events.filter(e => e.s > lastEventSeq).sort((a, b) => a.s - b.s);
+            if (!fresh.length) return;
+            lastEventSeq = fresh[fresh.length - 1].s;
+            fresh.forEach(e => {
+                const who = shortName(e.by || '');
+                const center = { x: arenaSize.w / 2, y: arenaSize.h / 2 };
+                if (e.type === 'summon' || e.type === 'merge') {
+                    const at = cellCenter(e.c), grade = Math.min(3, safeNumber(e.g));
+                    if (e.type === 'merge') playEffect('merge_star', at.x, at.y, 60, 800);
+                    else playEffect(`summon_${GRADE_KEYS[grade]}`, at.x, at.y - 8, grade === 3 ? 96 : 64, 900, { from: 'scale(.8)', to: 'scale(1)' });
+                    if (e.type === 'merge' || grade >= 2) showToast(`${e.type === 'merge' ? '✨ 3명 합성!' : `🎲 ${who}:`} ${GRADE_NAMES[grade]} 영웅 등장!`);
+                } else if (e.type === 'upgrade') {
+                    playEffect('upgrade_arrow', center.x, center.y, 56, 900, { from: 'translateY(20px)', to: 'translateY(-16px)' });
+                    showToast(`⬆️ ${who}: 팀 공격력 +${safeNumber(e.n) * 10}%`);
+                } else if (e.type === 'sweep') {
+                    playEffect('sweep_wind', center.x, center.y, 110, 800, { from: 'translateX(-60px)', to: 'translateX(60px)' });
+                    showToast(`🧹 ${who}: 몬스터 ${SWEEP_COUNT}마리 제거!`);
+                } else if (e.type === 'paid') {
+                    const waiting = activeMembers(team, serverNow()).filter(n => !team.paid[n]).map(shortName);
+                    if (waiting.length) showToast(`☄️ ${who} 준비 완료! ${waiting.includes('나') ? `${waiting.join('·')} 차례` : `${waiting.join('·')} 기다리는 중`}`, 2500);
+                } else if (e.type === 'meteor') {
+                    for (let i = 0; i < 6; i++) {
+                        const x = arenaSize.w * (.12 + .16 * i), y = arenaSize.h * (i % 2 ? .22 : .72);
+                        playEffect('meteor', x, y, 74, 650, { from: 'translate(90px, -120px)', to: 'translate(0, 0)', delay: i * 110 });
+                        playEffect('meteor_impact', x, y, 62, 600, { delay: 520 + i * 110 });
+                    }
+                    showToast(`☄️ 합동 메테오! ${String(e.by || '').split(',').map(shortName).join(' · ')}`, 2800);
+                } else if (e.type === 'wave') {
+                    const info = waveInfo(team);
+                    showToast(`Wave ${team.wave} · ${LEVELS[info.level].name}${info.final ? ' — 마왕을 막아라!' : ''}`, 2800);
+                } else if (e.type === 'boss' && Object.hasOwn(MONSTERS, e.k)) {
+                    showToast(e.k === 'w10_demon_king' ? '👑 마왕 등장! 메테오로 실드를 깨세요' : `⚠️ 보스 ${MONSTERS[e.k]} 등장!`, 2800);
+                } else if (e.type === 'wrong') {
+                    playEffect('spawn_portal', 20, arenaSize.h - 20, 40, 900);
+                }
+            });
+        }
+
+        // ── 문제와 입력 ──
+        function nextQuestion() {
+            question = makeQuestion(pickLevel(team.topicMode, team.wave));
+            typed = ''; wrongCount = 0; isLocked = false; questionAt = Date.now();
+            $('question-box').innerHTML = `${question.html} = ?`;
+            $('hint-box').classList.add('d-none');
+            renderInput();
+        }
+        function renderInput() {
+            const box = $('input-box');
+            box.classList.remove('locked', 'good');
+            box.textContent = typed.replace('-', '−') || ' ';
+        }
+        function showHint(html) {
+            $('hint-box').innerHTML = `💡 ${html}`;      // 문제 생성기가 만든 문자열만 들어옵니다
+            $('hint-box').classList.remove('d-none');
+        }
+
+        function pressKey(key) {
+            if (isLocked || !question || team?.phase !== 'playing' || roomStatus !== 'playing') return;
+            if (key === 'ENTER') return submitAnswer();
+            if (key === 'DEL') typed = typed.slice(0, -1);
+            else if (key === 'CLEAR') typed = '';
+            else if (key === '-') typed = typed.startsWith('-') ? typed.slice(1) : `-${typed}`;
+            else if (key === '/') { if (/\d$/.test(typed) && !typed.includes('/')) typed += '/'; }
+            else if (/^\d$/.test(key) && typed.length < 9) typed += key;
+            renderInput();
+        }
+
+        function submitAnswer() {
+            if (!/\d$/.test(typed)) return;
+            isLocked = true;
+            const isCorrect = typed === question.answer || (question.answer === '0' && /^-?0+$/.test(typed));
+            const { level } = question;
+            if (isCorrect) {
+                const points = answerPoints(level, combo, Date.now() - questionAt, question.isTrap);
+                combo += 1;
+                gameStats.solved += 1; gameStats.maxCombo = Math.max(gameStats.maxCombo, combo);
+                $('input-box').classList.add('good');
+                popText(`+${points}P${combo >= 3 ? ` 콤보 ${combo}` : ''}`, 14, arenaSize.h - 40);
+                changeTeam(t => applyCorrect(t, currentUser, points), true);
+                changePlayer(p => {
+                    p.solved = safeNumber(p.solved) + 1;
+                    p.earnedPoints = safeNumber(p.earnedPoints) + points;
+                    p.maxCombo = Math.max(safeNumber(p.maxCombo), gameStats.maxCombo);
+                    countLevel(p, level, 'o');
+                });
+                setTimeout(() => { if (team?.phase === 'playing') nextQuestion(); }, 350);
+                return;
+            }
+
+            combo = 0; wrongCount += 1; gameStats.wrong += 1;
+            const box = $('input-box');
+            const isUnreduced = evaluateFraction(typed) !== null && evaluateFraction(typed) === evaluateFraction(question.answer);
+            changeTeam(t => applyWrong(t, currentUser, serverNow()), true);
+            changePlayer(p => { p.wrong = safeNumber(p.wrong) + 1; countLevel(p, level, 'x'); });
+            box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake', 'locked');
+            typed = '';
+
+            if (wrongCount >= WRONG_LIMIT) {
+                box.textContent = '정답을 확인하고 다음 문제로 가요';
+                showHint(`정답은 <b>${question.answer.replace('-', '−')}</b> 입니다. ${question.hint}`);
+                setTimeout(() => { if (team?.phase === 'playing') nextQuestion(); }, WRONG_LOCK_MS * 2);
+                return;
+            }
+            box.textContent = '🔒 몬스터가 1마리 더 나왔어요!';
+            showHint(isUnreduced ? '값은 맞아요! 약분해서 기약분수로 입력하세요.' : question.hint || '부호를 다시 확인해 보세요.');
+            setTimeout(() => { isLocked = false; renderInput(); }, WRONG_LOCK_MS);
+        }
+        function countLevel(p, level, key) {
+            p.levels = p.levels || {};
+            const row = p.levels[`L${level}`] = p.levels[`L${level}`] || { o: 0, x: 0 };
+            row[key] = safeNumber(row[key]) + 1;
+        }
+
+        let deleteHoldTimer = null;
+        $('keypad').addEventListener('pointerdown', (e) => {
+            const key = e.target.closest('[data-key]')?.dataset.key;
+            if (!key) return;
+            e.preventDefault();
+            pressKey(key);
+            if (key === 'DEL') deleteHoldTimer = setTimeout(() => pressKey('CLEAR'), 450);
+        });
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach(type => $('keypad').addEventListener(type, () => clearTimeout(deleteHoldTimer)));
+        // 보조 기기·키보드로 버튼을 누른 경우 (마우스·터치는 위에서 이미 처리)
+        $('keypad').addEventListener('click', (e) => {
+            const key = e.target.closest('[data-key]')?.dataset.key;
+            if (key && e.detail === 0) pressKey(key);
+        });
+        document.addEventListener('keydown', (e) => {
+            if ($('game-section').style.display !== 'grid' || e.ctrlKey || e.metaKey || e.altKey) return;
+            const key = { Backspace: 'DEL', Enter: 'ENTER', Escape: 'CLEAR' }[e.key] || e.key;
+            if (!/^(\d|-|\/|DEL|ENTER|CLEAR)$/.test(key) || document.querySelector('.modal.show') || !$('game-cover').classList.contains('d-none')) return;
+            e.preventDefault();
+            pressKey(key);
+        });
+
+        // ── 포인트 쓰기 ──
+        async function spendWith(updater) {
+            if (isSpending || roomStatus !== 'playing' || team?.phase !== 'playing') return;
+            isSpending = true;
+            ['btn-summon', 'btn-upgrade', 'btn-meteor'].forEach(id => { $(id).disabled = true; });
+            await changeTeam(updater);
+            isSpending = false;
+            if (team?.phase === 'playing') renderTeam(team);
+        }
+        $('btn-summon').addEventListener('click', () => { const luck = rollLuck(); spendWith(t => applySummon(t, currentUser, luck)); });
+        $('btn-upgrade').addEventListener('click', () => {
+            const isSweep = monsterCount(team) >= DANGER_COUNT;      // 누른 순간에 보이던 버튼대로
+            spendWith(t => isSweep ? applySweep(t, currentUser) : applyUpgrade(t, currentUser));
+        });
+        $('btn-meteor').addEventListener('click', () => spendWith(t => applyMeteorPay(t, currentUser, serverNow())));
+
+        // ── 일시정지·결과 ──
+        function renderPause() {
+            if (!team || team.phase !== 'playing') return;
+            const cover = $('game-cover');
+            cover.classList.toggle('d-none', roomStatus !== 'paused');
+            if (roomStatus === 'paused') cover.innerHTML = '<div class="text-white"><div class="display-3">⏸</div><p class="fs-3 fw-bold mb-0">선생님이 잠시 멈췄어요</p></div>';
+            renderTeam(team);
+        }
+        function endTeam(teamId) {
+            stopGameLoop();
+            if (unsubTeam) { unsubTeam(); unsubTeam = null; }
+            onDisconnect(myAwayRef(teamId)).cancel().catch(() => { });
+            const isWin = team.phase === 'victory';
+            const wave = team.wave;
+
+            // 한 판의 결과를 내 기록에 한 번만 더합니다
+            changeTeam(t => { if (t.settled[currentUser]) return; t.settled[currentUser] = true; return t; }).then(done => {
+                if (done) changePlayer(p => {
+                    p.plays = safeNumber(p.plays) + 1;
+                    if (isWin) p.wins = safeNumber(p.wins) + 1;
+                    p.bestWave = Math.max(safeNumber(p.bestWave), wave);
+                });
+            });
+
+            const reason = { boss: '마왕을 물리쳤어요!', overrun: `몬스터가 ${FIELD_LIMIT}마리 쌓였어요.`, time: '시간 안에 마왕을 잡지 못했어요.', teacher: '선생님이 디펜스를 마쳤어요.' }[team.reason] || '';
+            const rows = team.order.map(n => [n, safeNumber(team.earned[n])]).sort((a, b) => b[1] - a[1]);
+            const total = Math.max(1, rows.reduce((sum, [, v]) => sum + v, 0));
+            const tries = gameStats.solved + gameStats.wrong;
+            const cover = $('game-cover');
+            cover.innerHTML = `<div class="result-card">
+                <img src="${ASSETS}/${isWin ? 'heroes/legend_absolute_guardian' : team.phase === 'ended' ? 'heroes/common_number_mage' : 'monsters/w10_demon_king'}.svg" width="96" height="96" alt="">
+                <h2 class="fw-bold mb-1 ${isWin ? 'text-success' : ''}">${isWin ? '승리!' : team.phase === 'ended' ? '디펜스 종료' : '패배…'}</h2>
+                <p class="text-muted mb-3">${reason} (Wave ${wave}/${waveCount(team)})</p>
+                <div class="text-start d-grid gap-2 mb-3">${rows.map(([n, v]) => `
+                    <div><div class="d-flex justify-content-between fw-bold small"><span>${escapeHtml(n)}${n === currentUser ? ' (나)' : ''}</span><span>${v}P</span></div>
+                    <div class="progress" style="height:10px"><div class="progress-bar" style="width:${v / total * 100}%;background:${ownerColor(n)}"></div></div></div>`).join('')}</div>
+                <p class="fw-bold mb-3">나: 정답 ${gameStats.solved}개 · 정답률 ${tries ? Math.round(gameStats.solved / tries * 100) : 0}% · 최대 콤보 ${gameStats.maxCombo}</p>
+                <button type="button" class="btn btn-success btn-lg fw-bold w-100" id="btn-next-team">새 팀 찾기</button></div>`;
+            cover.classList.remove('d-none');
+            $('btn-next-team').onclick = (e) => { e.target.disabled = true; enterWaitingRoom(); };
+        }
+
+        // =====================================================================
+        // 5. 교사 대시보드
+        // =====================================================================
+        let adminRoom = '', adminUnsubs = [], adminTimer = null;
+        let adminPlayers = {}, adminStudents = [], adminTeams = {}, adminWaiting = {}, adminStatus = 'waiting', adminSettings = {};
+        let openStudent = null;
+        const STATUS_LABEL = {
+            waiting: ['시작 전', 'bg-secondary'], playing: ['진행 중', 'bg-success'],
+            paused: ['일시정지', 'bg-warning text-dark'], ended: ['종료됨', 'bg-dark']
+        };
+
+        async function loadRooms() { await room.loadRooms($('admin-room-select')); }
+        window.addEventListener('teacherAuthChanged', () => { if (isTeacher) loadRooms(); });
+
+        /** 출제 범위와 혼자하기 허용을 고릅니다. 닫으면 null */
+        function promptTopic() {
+            return new Promise(resolve => {
+                const el = $('topicModal'), modal = bootstrap.Modal.getOrCreateInstance(el);
+                let picked = null;
+                const onClick = (e) => {
+                    const button = e.target.closest('[data-topic]');
+                    if (!button) return;
+                    picked = { topicMode: button.dataset.topic, allowSolo: $('new-room-solo').checked };
+                    button.blur();
+                    modal.hide();
+                };
+                el.addEventListener('click', onClick);
+                el.addEventListener('hidden.bs.modal', () => { el.removeEventListener('click', onClick); resolve(picked); }, { once: true });
+                $('new-room-solo').checked = false;
+                modal.show();
+            });
+        }
+
+        $('btn-create-room')?.addEventListener('click', async () => {
+            const mode = await promptRoomMode();
+            if (!mode) return;
+            const teacherSchool = String(window.currentTeacherSchool || '').trim();
+            if (mode === 'auth' && (!teacherSchool || teacherSchool === '관리자')) {
+                return customAlert("학교명이 필요해요",
+                    "학생 인증 방의 학생은 <b>방을 만든 선생님의 학교</b>로 등록됩니다.<br>" +
+                    "상단 메뉴 → <b>정보수정</b>에서 실제 학교명을 먼저 등록해주세요.");
+            }
+            const settings = await promptTopic();
+            if (!settings) return;
+            const memoInput = await customPrompt("방 메모 입력", "이 방을 구분할 메모를 입력하세요 (예: 1학년 2반)<br><span class='text-muted small'>빈칸으로 두면 메모 없이 생성됩니다.</span>");
+            if (memoInput === null) return;
+            const memo = String(memoInput).trim().slice(0, 40);
+
+            const btn = $('btn-create-room');
+            btn.disabled = true;
+            try {
+                const code = await room.newCode('status');
+                if (!code) return await customAlert('오류', '방 코드를 만들지 못했습니다.');
+                await room.createRoom(code, { status: 'waiting', settings }, { memo });
+                await setDoc(fsRoomDoc(code), {
+                    roomCode: code, roomMode: mode, settings: { mode }, createdAt: fsTimestamp(),
+                    createdBy: window.currentTeacherUid || '', creatorName: window.currentTeacherName || '',
+                    creatorSchool: teacherSchool, memo
+                });
+                await customAlert('방 생성',
+                    `방 코드: [ <b class="text-primary fs-3">${escapeHtml(code)}</b> ]` +
+                    (memo ? `<br>메모: <strong>${escapeHtml(memo)}</strong>` : '') +
+                    `<br>출제 범위: <strong>${TOPICS[settings.topicMode].name}</strong>` +
+                    `<br>${mode === 'auth' ? '🔐 학생 인증 모드' : '🚀 빠른 입장 모드'}` +
+                    `<br><span class="text-muted small">학생이 모이면 [▶ 디펜스 시작]을 눌러주세요.</span>`);
+                await loadRooms();
+                $('admin-room-select').value = code;
+                $('admin-room-select').dispatchEvent(new Event('change'));
+            } catch (e) {
+                console.error(e);
+                await customAlert('오류', '방을 만들지 못했습니다.<br>교사 권한 동기화와 보안 규칙을 확인해주세요.');
+            } finally { btn.disabled = false; }
+        });
+
+        $('btn-reset-pin')?.addEventListener('click', () => showPinResetModal());
+        bindStudentIdToggle($('toggleStudentId'), [$('admin-players-table')]);
+        bindDeleteRoomButton($('btn-delete-room'), {
+            getCode: () => $('admin-room-select')?.value,
+            canDelete: (code) => room.canDelete(code),
+            doDelete: async (code) => {
+                stopAdminSubs();
+                await room.deleteRoom(code);
+                // Firestore 하위 컬렉션은 문서를 지워도 남으므로 직접 비웁니다.
+                for (const c of [studentsRef, nicknamesRef, guestsRef]) {
+                    const snap = await getDocs(c(code));
+                    await Promise.all(snap.docs.map(d => deleteDoc(d.ref)));
+                }
+                await deleteDoc(fsRoomDoc(code)).catch(() => { });
+            },
+            onDone: async () => { selectAdminRoom(''); await loadRooms(); }
+        });
+
+        function stopAdminSubs() {
+            adminUnsubs.forEach(u => u()); adminUnsubs = [];
+            clearInterval(adminTimer); adminTimer = null;
+        }
+        function selectAdminRoom(code) {
+            stopAdminSubs();
+            adminRoom = code;
+            adminPlayers = {}; adminStudents = []; adminTeams = {}; adminWaiting = {}; adminStatus = 'waiting'; adminSettings = {};
+            $('admin-body').classList.toggle('d-none', !code);
+            $('admin-empty').classList.toggle('d-none', !!code);
+            $('pendingGuestsContainer').innerHTML = '';
+            if (!code) { $('admin-room-select').value = ''; return; }
+
+            getDoc(fsRoomDoc(code)).then(s => {
+                if (code === adminRoom) $('admin-room-mode').textContent = s.exists() && s.data().roomMode === 'auth' ? '🔐 학생 인증' : '🚀 빠른 입장';
+            }).catch(() => { });
+            const watch = (path, apply) => adminUnsubs.push(onValue(ref(db, `rooms/${code}/${path}`),
+                (snap) => { apply(snap.val()); queueAdminRender(); }, (e) => console.warn(`${path} 구독 실패:`, e)));
+            watch('status', v => { adminStatus = v || 'waiting'; });
+            watch('settings', v => { adminSettings = v || {}; });
+            watch('players', v => { adminPlayers = v || {}; });
+            watch('waiting', v => { adminWaiting = v || {}; });
+            watch('teams', v => { adminTeams = v || {}; });
+            adminUnsubs.push(onSnapshot(studentsRef(code), (snap) => {
+                adminStudents = snap.docs.map(d => d.data());
+                renderGuestApproval($('pendingGuestsContainer'), adminStudents, { studentsRef: studentsRef(code), guestsRef: guestsRef(code) });
+                queueAdminRender();
+            }, () => { }));
+            adminTimer = setInterval(renderAdmin, 5000);
+        }
+        $('admin-room-select')?.addEventListener('change', (e) => selectAdminRoom(e.target.value));
+
+        // 진행 제어
+        async function setRoomStatus(patch) {
+            if (!adminRoom) return;
+            try { await update(ref(db, `rooms/${adminRoom}`), patch); }
+            catch (e) { console.error(e); await customAlert('오류', '상태를 바꾸지 못했습니다.<br>교사 권한을 확인해주세요.'); }
+        }
+        $('btn-start').addEventListener('click', () => adminStatus === 'paused'
+            ? setRoomStatus({ status: 'playing', 'control/resumedAt': serverTimestamp() })
+            : setRoomStatus({ status: 'playing', control: { startedAt: serverTimestamp() } }));
+        $('btn-pause').addEventListener('click', () => setRoomStatus({ status: 'paused', 'control/pausedAt': serverTimestamp() }));
+        $('btn-end').addEventListener('click', async () => {
+            if (await customConfirm('전체 종료', '진행 중인 모든 팀의 디펜스를 끝낼까요?<br>학생 기록은 그대로 남습니다.')) setRoomStatus({ status: 'ended' });
+        });
+        $('toggle-solo').addEventListener('change', (e) => setRoomStatus({ 'settings/allowSolo': e.target.checked }));
+
+        // 그리기 — 학생들이 문제를 풀 때마다 신호가 오므로 1초에 두 번까지만 그립니다
+        let adminRenderTimer = null;
+        function queueAdminRender() {
+            if (adminRenderTimer) return;
+            adminRenderTimer = setTimeout(() => { adminRenderTimer = null; renderAdmin(); }, 500);
+        }
+        const percent = (ok, total) => total ? Math.round(ok / total * 100) : null;
+        const percentText = (ok, total) => total ? `${percent(ok, total)}%` : '-';
+        const roomLevels = () => [...new Set(topicOf(adminSettings.topicMode).waves.map(w => w.level))];
+        const levelCount = (p, level) => {
+            const row = p?.levels?.[`L${level}`] || {};
+            return { ok: safeNumber(row.o), total: safeNumber(row.o) + safeNumber(row.x) };
+        };
+        function levelRow(level, ok, total) {
+            const rate = percent(ok, total);
+            const tone = rate === null ? 'bg-secondary' : rate >= 80 ? 'bg-success' : rate >= 60 ? 'bg-warning' : 'bg-danger';
+            return `<div class="level-row"><span class="fw-bold text-truncate">${LEVELS[level].name}</span>
+                <div class="progress" style="height:12px"><div class="progress-bar ${tone}" style="width:${rate ?? 0}%"></div></div>
+                <span class="text-end text-muted">${rate === null ? '아직 없음' : `${rate}% (${ok}/${total})`}</span></div>`;
+        }
+        const adminPlayerList = () => Object.entries(adminPlayers).map(([id, p]) => ({
+            id, p, nick: String(p.nickname || id), points: safeNumber(p.earnedPoints),
+            ok: safeNumber(p.solved), total: safeNumber(p.solved) + safeNumber(p.wrong)
+        })).sort((a, b) => b.points - a.points || safeNumber(a.p.joinedAt) - safeNumber(b.p.joinedAt));
+
+        function renderAdmin() {
+            if (!adminRoom) return;
+            const now = serverNow(), list = adminPlayerList(), sidByNick = buildSidMap(adminStudents);
+            const [label, tone] = STATUS_LABEL[adminStatus] || STATUS_LABEL.waiting;
+            $('admin-status').textContent = label;
+            $('admin-status').className = `badge fs-6 ${tone}`;
+            $('btn-start').textContent = adminStatus === 'paused' ? '▶ 이어서 진행' : '▶ 디펜스 시작';
+            $('btn-start').disabled = adminStatus === 'playing';
+            $('btn-pause').disabled = adminStatus !== 'playing';
+            $('btn-end').disabled = !['playing', 'paused'].includes(adminStatus);
+            $('toggle-solo').checked = adminSettings.allowSolo === true;
+            $('admin-topic').textContent = `📘 ${topicOf(adminSettings.topicMode).name}`;
+
+            // 학급 요약
+            const tried = list.filter(s => s.total);
+            $('sum-points').textContent = `${list.reduce((sum, s) => sum + s.points, 0).toLocaleString()}P`;
+            $('sum-accuracy').textContent = tried.length ? `${Math.round(tried.reduce((sum, s) => sum + s.ok / s.total * 100, 0) / tried.length)}%` : '-';
+            const levels = roomLevels().map(level => list.reduce((acc, s) => {
+                const c = levelCount(s.p, level); acc.ok += c.ok; acc.total += c.total; return acc;
+            }, { level, ok: 0, total: 0 }));
+            $('sum-levels').innerHTML = levels.map(l => levelRow(l.level, l.ok, l.total)).join('');
+            const weak = levels.filter(l => l.total >= 5).sort((a, b) => a.ok / a.total - b.ok / b.total)[0];
+            $('sum-weak').textContent = weak && weak.ok < weak.total ? `가장 어려워하는 단계: ${LEVELS[weak.level].name}` : '';
+
+            renderAdminTeams(now);
+
+            // 참가자 표
+            $('admin-online').textContent = `${list.filter(s => heartbeatStatus(s.p, { now }).key === 'online').length}명 접속 / ${list.length}명`;
+            $('admin-players-tbody').innerHTML = list.map((s, i) => {
+                const online = heartbeatStatus(s.p, { now }).key === 'online';
+                return `<tr data-id="${escapeHtml(s.id)}">
+                    <td>${statusBadge(s.p, { now })}</td>
+                    <td class="col-studentid fw-bold text-secondary">${escapeHtml(sidByNick[s.nick] || '-')}</td>
+                    <td class="fw-bold">${i === 0 && s.points ? '👑 ' : ''}${escapeHtml(s.nick)}</td>
+                    <td class="fw-bold text-success">${s.points.toLocaleString()}P</td>
+                    <td>${s.ok}/${s.total} <span class="text-muted">(${percentText(s.ok, s.total)})</span></td>
+                    <td>${safeNumber(s.p.maxCombo)}</td>
+                    <td>${safeNumber(s.p.wins)}/${safeNumber(s.p.plays)}</td>
+                    <td>${online ? '-' : '<button type="button" class="btn btn-outline-danger btn-sm btn-kick">강퇴</button>'}</td></tr>`;
+            }).join('') || '<tr><td colspan="8" class="py-4 text-muted">아직 참여한 학생이 없습니다.</td></tr>';
+            if (openStudent) renderStudentModal();
+        }
+
+        function renderAdminTeams(now) {
+            const teams = Object.entries(adminTeams).map(([id, t]) => ({ id, t: normalizeTeam(structuredClone(t)) }));
+            const playing = teams.filter(({ t }) => t.phase === 'playing');
+            const finished = teams.filter(({ t }) => t.phase !== 'playing').sort((a, b) => safeNumber(b.t.finishedAt) - safeNumber(a.t.finishedAt)).slice(0, 6);
+            $('admin-waiting').textContent = `대기 ${Object.keys(adminWaiting).length}명`;
+            $('admin-teams-count').textContent = `진행 ${playing.length}팀`;
+            const names = (t, active) => t.order.map((n, i) =>
+                `<span class="${!active || active.includes(n) ? '' : 'text-decoration-line-through text-muted'}" style="color:${OWNER_COLORS[i % 3]}">${escapeHtml(n)}${t.paid[n] ? ' ☄️' : ''}</span>`).join(' · ');
+            const eventText = (t) => {
+                const e = t.events[t.events.length - 1], who = escapeHtml(e?.by || '');
+                return { summon: `🎲 ${who} ${GRADE_NAMES[safeNumber(e?.g)] || ''} 영웅 소환`, merge: `✨ ${who} ${GRADE_NAMES[safeNumber(e?.g)] || ''} 영웅 합성`,
+                    upgrade: `⬆️ ${who} 팀 강화`, sweep: `🧹 ${who} 긴급 제거`, paid: `☄️ ${who} 메테오 준비`, meteor: '☄️ 합동 메테오 발동!', wave: `Wave ${t.wave} 시작`, boss: '⚠️ 보스 등장' }[e?.type] || '&nbsp;';
+            };
+            $('admin-teams').innerHTML = playing.sort((a, b) => monsterCount(b.t) - monsterCount(a.t)).map(({ t }) => {
+                const count = monsterCount(t), active = activeMembers(t, now), info = waveInfo(t) || topicOf(t.topicMode).waves[0];
+                const isStuck = adminStatus === 'playing' && now - t.lastTickAt > 60000;
+                return `<div class="col-md-6 col-xl-4"><div class="team-card${count >= DANGER_COUNT ? ' danger' : ''}">
+                    <div class="d-flex align-items-center gap-2 mb-1"><img class="team-monster" src="${monsterImage(info.boss || info.minion)}" alt="">
+                        <div class="flex-grow-1"><div class="fw-bold">Wave ${t.wave}/${waveCount(t)} <span class="small text-muted">${LEVELS[info.level].name}</span></div>
+                        <div class="small fw-bold">${names(t, active)}</div></div>
+                        <span class="badge ${isStuck ? 'bg-secondary' : 'bg-light text-dark border'}">${isStuck ? '연결 없음' : `${active.length}/${t.order.length}명`}</span></div>
+                    <div class="d-flex align-items-center gap-2"><div class="progress flex-grow-1" style="height:10px"><div class="progress-bar ${count >= DANGER_COUNT ? 'bg-danger' : 'bg-success'}" style="width:${count / FIELD_LIMIT * 100}%"></div></div>
+                        <span class="small fw-bold">👾 ${count}/${FIELD_LIMIT}</span></div>
+                    <div class="small text-muted text-truncate mt-1">${eventText(t)}</div></div></div>`;
+            }).join('') + finished.map(({ t }) => `<div class="col-md-6 col-xl-4"><div class="team-card done">
+                    <div class="fw-bold">${{ victory: '🏆 승리', defeat: '💥 패배', ended: '⏹ 종료' }[t.phase] || ''} <span class="small text-muted">Wave ${t.wave}/${waveCount(t)}</span></div>
+                    <div class="small fw-bold">${names(t)}</div></div></div>`).join('')
+                || '<div class="col-12"><p class="text-muted text-center py-3 mb-0">아직 만들어진 팀이 없습니다.</p></div>';
+        }
+
+        $('admin-players-tbody').addEventListener('click', async (e) => {
+            const id = e.target.closest('tr')?.dataset.id;
+            if (!id) return;
+            if (!e.target.closest('.btn-kick')) {
+                openStudent = id;
+                renderStudentModal();
+                bootstrap.Modal.getOrCreateInstance($('studentModal')).show();
+                return;
+            }
+            const code = adminRoom;
+            if (!await customConfirm('강퇴', `${escapeHtml(id)} 학생을 강퇴할까요?`)) return;
+            const teamId = adminPlayers[id]?.currentTeam;
+            const patch = { [`waiting/${id}`]: null, [`players/${id}`]: null };
+            if (teamId && adminTeams[teamId]?.phase === 'playing') patch[`teams/${teamId}/left/${id}`] = true;   // 팀 인원에서 바로 뺍니다
+            await update(ref(db, `rooms/${code}`), patch).catch(() => customAlert('오류', '강퇴하지 못했습니다.'));
+        });
+        $('studentModal').addEventListener('hidden.bs.modal', () => { openStudent = null; });
+        function renderStudentModal() {
+            const s = adminPlayerList().find(x => x.id === openStudent);
+            if (!s) return;
+            $('studentModalTitle').textContent = s.nick;
+            $('studentModalSummary').textContent = `획득 ${s.points}P · 정답률 ${percentText(s.ok, s.total)} (${s.ok}/${s.total}) · 최대 콤보 ${safeNumber(s.p.maxCombo)} · 최고 Wave ${safeNumber(s.p.bestWave)}`;
+            $('studentModalLevels').innerHTML = roomLevels().map(level => { const c = levelCount(s.p, level); return levelRow(level, c.ok, c.total); }).join('');
+        }
+
+        $('btn-export-excel')?.addEventListener('click', () => {
+            if (!adminRoom) return customAlert('알림', '방을 선택해주세요.');
+            const list = adminPlayerList();
+            if (!list.length) return customAlert('알림', '다운로드할 데이터가 없습니다.');
+            if (typeof XLSX === 'undefined') return customAlert('알림', '엑셀 기능을 불러오지 못했습니다.<br>인터넷 연결을 확인해주세요.');
+            const sidByNick = buildSidMap(adminStudents);
+            // 닉네임이 =, +, -, @ 로 시작하면 엑셀이 수식으로 읽지 않게 합니다
+            const safeText = (v) => /^[=+\-@]/.test(v) ? `'${v}` : v;
+            const rows = list.map(s => {
+                const row = {
+                    '학번': safeText(sidByNick[s.nick] || ''), '닉네임': safeText(s.nick), '획득 포인트': s.points, '정답': s.ok, '오답': s.total - s.ok,
+                    '정답률(%)': percent(s.ok, s.total) ?? '', '최대 콤보': safeNumber(s.p.maxCombo), '승리': safeNumber(s.p.wins), '플레이': safeNumber(s.p.plays), '최고 웨이브': safeNumber(s.p.bestWave)
+                };
+                roomLevels().forEach(level => {
+                    const c = levelCount(s.p, level);
+                    row[`${LEVELS[level].name} 정답`] = c.ok; row[`${LEVELS[level].name} 오답`] = c.total - c.ok;
+                });
+                return row;
+            });
+            const book = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(rows), '협동 디펜스');
+            XLSX.writeFile(book, `유리수협동디펜스_${adminRoom}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+        });
+    </script>
+</body>
+
+</html>

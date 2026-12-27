@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Pig Game - 보드게임</title>
-    <meta name="description" content="주사위를 계속 굴릴지 멈출지 선택하며 목표 점수에 먼저 도달하는 확률 전략 게임 Pig Game입니다.">
+    <meta name="description" content="함께 던지는 주사위의 누적 점수를 보고 모둠별로 멈출 때를 선택하며 목표 점수에 먼저 도달하는 확률 전략 게임 Pig Game입니다.">
     <!-- 파비콘 및 PWA 설정 -->
     <link rel="icon" href="../../../assets/images/mainPage/동동이.jpg">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
@@ -143,6 +143,21 @@
             font-weight: bold;
             min-height: 1.35rem;
             /* Reserve space */
+        }
+
+        /* 모둠별 스톱 버튼: 모둠이 많아도 한 줄에 들어가도록 축소 */
+        .btn-team-stop {
+            width: 90%;
+            max-width: 110px;
+            padding: 6px 0;
+            font-size: clamp(0.65rem, 1.2vw, 1rem);
+            font-weight: bold;
+        }
+
+        /* 이번 라운드에서 빠진 모둠 */
+        .team-finished .player-name,
+        .team-finished .total-score {
+            opacity: 0.5;
         }
 
         .pig-game-title {
@@ -352,15 +367,17 @@
                             </div>
                         </div>
                         <ul class="mb-4 text-dark" style="font-size: 0.95rem; line-height: 1.6;">
-                            <li><strong>승리조건:</strong> 먼저 <strong>목표점수</strong>에 도달하세요!</li>
+                            <li><strong>승리조건:</strong> 라운드가 끝났을 때 <strong>목표 점수</strong> 이상인 모둠 중 총 점수가 가장 높은 모둠이 승리합니다!
+                                (동점이면 공동 승리)</li>
                             <li><strong>진행:</strong>
                                 <ol class="mt-2">
-                                    <li>자기 차례가 되면 '주사위 던지기'를 계속할 수 있습니다.</li>
-                                    <li>나온 눈의 수가 '이번 라운드 점수'에 계속 더해집니다.</li>
-                                    <li><strong>하지만 주사위 눈이 <code>1</code> 이 나오면...</strong> 이번 라운드 점수는
-                                        <strong>0점</strong>이 되고, 즉시 다음 사람에게 차례가 넘어갑니다.
+                                    <li>선생님이 주사위를 계속 던지고, 나온 눈의 수가 '이번 라운드 점수'에 더해집니다. 이 점수는 모든 모둠에 똑같이 적용됩니다.</li>
+                                    <li>멈추고 싶은 모둠은 '스톱'을 외칩니다. 스톱 버튼을 누르면 그때까지 쌓인 점수가 그 모둠의 '총 점수'에 더해지고, 이번 라운드는 쉽니다.</li>
+                                    <li>나머지 모둠은 계속 도전하며 점수를 더 쌓을 수 있습니다.</li>
+                                    <li><strong>하지만 주사위 눈이 <code>1</code> 이 나오면...</strong> 스톱하지 않은 모둠의 이번 라운드 점수는
+                                        <strong>0점</strong>이 됩니다.
                                     </li>
-                                    <li><code>1</code> 이 나오기 전에 '그만하기'를 누르면, 이번 라운드 점수가 '총 점수'에 더해지고 차례가 넘어갑니다.</li>
+                                    <li><code>1</code> 이 나오거나 모든 모둠이 스톱하면 다음 라운드가 시작됩니다.</li>
                                 </ol>
                             </li>
                         </ul>
@@ -396,9 +413,7 @@
                         </div>
                     </div>
                     <div class="pig-game-action-buttons d-flex align-items-center gap-2 mb-3">
-                        <button id="btnRoll" class="btn btn-outline-primary">주사위
-                            던지기</button>
-                        <button id="btnHold" class="btn btn-outline-success">그만하기</button>
+                        <button id="btnRoll" class="btn btn-primary fw-bold">🎲 주사위 던지기</button>
                     </div>
                 </div>
 
@@ -488,16 +503,21 @@
                 winningScore: 100,
                 playerNames: [],
                 playerScores: [],
-                currentPlayer: 0,
+                // 모둠별 이번 라운드 상태: "active"(도전 중) | "stopped"(점수 확보) | "busted"(1이 나와 0점)
+                teamStatus: [],
+                securedScores: [],
+                round: 1,
                 pendingScore: 0,
                 lastRoll: "🐷",
                 gameOver: false,
-                winner: null,
+                winners: [],
                 rollHistory: [],
                 turnOverMessage: "",
-                turnTransitioning: false
+                roundTransitioning: false
             };
 
+            const NEXT_ROUND_DELAY_MS = 2000;
+            let nextRoundTimer = null;
             let chartInstance = null;
 
             // --- DOM Elements ---
@@ -516,7 +536,6 @@
             const diceDisplay = document.getElementById("diceDisplay");
             const pendingScoreDisplay = document.getElementById("pendingScoreDisplay");
             const btnRoll = document.getElementById("btnRoll");
-            const btnHold = document.getElementById("btnHold");
 
             const scoreboardTitle = document.getElementById("scoreboardTitle");
             const scoreboardContainer = document.getElementById("scoreboardContainer");
@@ -541,21 +560,23 @@
             });
 
             btnRoll.addEventListener("click", rollDice);
-            btnHold.addEventListener("click", hold);
+            scoreboardContainer.addEventListener("click", (e) => {
+                const stopButton = e.target.closest(".btn-team-stop");
+                if (stopButton) stopTeam(Number(stopButton.dataset.team));
+            });
 
             // --- Game Logic ---
             function startGame() {
+                clearTimeout(nextRoundTimer);
                 state.numPlayers = parseInt(elNumPlayers.value);
                 state.winningScore = parseInt(elWinningScore.value);
                 state.playerNames = Array.from({ length: state.numPlayers }, (_, i) => `${i + 1}모둠`);
                 state.playerScores = Array(state.numPlayers).fill(0);
-                state.currentPlayer = 0;
-                state.pendingScore = 0;
-                state.lastRoll = "🐷";
+                state.round = 1;
                 state.gameOver = false;
-                state.winner = null;
+                state.winners = [];
                 state.turnOverMessage = "";
-                state.turnTransitioning = false;
+                resetRound();
 
                 // rollHistory is retained across games if not empty (as per python code: if 'roll_history' not in st.session_state)
                 // Actually, Python code preserves it. Let's just keep it as is.
@@ -564,21 +585,19 @@
                 gameOverMsg.classList.add("d-none");
                 gameArea.classList.remove("d-none");
 
-                btnRoll.disabled = false;
-                btnHold.disabled = false;
-
                 updateUI();
             }
 
-            function nextTurn() {
-                state.currentPlayer = (state.currentPlayer + 1) % state.numPlayers;
+            function resetRound() {
+                state.teamStatus = Array(state.numPlayers).fill("active");
+                state.securedScores = Array(state.numPlayers).fill(0);
                 state.pendingScore = 0;
                 state.lastRoll = "🐷";
-                updateUI();
+                state.roundTransitioning = false;
             }
 
             function rollDice() {
-                if (state.gameOver) return;
+                if (state.gameOver || state.roundTransitioning) return;
 
                 const roll = Math.floor(Math.random() * 6) + 1;
                 state.lastRoll = roll;
@@ -586,31 +605,41 @@
 
                 if (roll === 1) {
                     state.pendingScore = 0;
-                    state.turnTransitioning = true;
-                    state.turnOverMessage = "앗! 1이 나왔습니다. 점수를 모두 잃고 턴이 넘어갑니다.";
-                    updateUI();
-
-                    setTimeout(() => {
-                        state.turnTransitioning = false;
-                        nextTurn();
-                    }, 1500);
+                    state.teamStatus = state.teamStatus.map(status => status === "active" ? "busted" : status);
+                    state.turnOverMessage = "앗! 1이 나왔습니다. 스톱하지 않은 모둠은 이번 라운드 점수를 모두 잃습니다.";
+                    finishRound();
                 } else {
                     state.pendingScore += roll;
                     state.turnOverMessage = "";
-                    updateUI();
                 }
+                updateUI();
+                animateDice();
             }
 
-            function hold() {
-                if (state.gameOver) return;
+            function canStop(teamIndex) {
+                return !state.gameOver && !state.roundTransitioning
+                    && state.pendingScore > 0 && state.teamStatus[teamIndex] === "active";
+            }
 
-                state.playerScores[state.currentPlayer] += state.pendingScore;
-                state.turnOverMessage = `${state.pendingScore}점을 획득했습니다!`;
+            function stopTeam(teamIndex) {
+                if (!canStop(teamIndex)) return;
 
-                if (state.playerScores[state.currentPlayer] >= state.winningScore) {
+                state.playerScores[teamIndex] += state.pendingScore;
+                state.securedScores[teamIndex] = state.pendingScore;
+                state.teamStatus[teamIndex] = "stopped";
+                state.turnOverMessage = `${state.playerNames[teamIndex]} 스톱! ${state.pendingScore}점을 획득했습니다!`;
+
+                if (!state.teamStatus.includes("active")) finishRound();
+                updateUI();
+            }
+
+            // 라운드 종료: 목표 점수 도달 여부를 판정하고, 없으면 다음 라운드를 예약
+            function finishRound() {
+                const topScore = Math.max(...state.playerScores);
+
+                if (topScore >= state.winningScore) {
                     state.gameOver = true;
-                    state.winner = state.playerNames[state.currentPlayer];
-                    updateUI();
+                    state.winners = state.playerNames.filter((_, i) => state.playerScores[i] === topScore);
 
                     // Confetti effect
                     if (window.confetti) {
@@ -620,20 +649,22 @@
                             origin: { y: 0.6 }
                         });
                     }
-                } else {
-                    state.turnTransitioning = true;
-                    updateUI();
-
-                    setTimeout(() => {
-                        state.turnTransitioning = false;
-                        nextTurn();
-                    }, 1000);
+                    return;
                 }
+
+                state.roundTransitioning = true;
+                nextRoundTimer = setTimeout(() => {
+                    state.round++;
+                    resetRound();
+                    updateUI();
+                    animateDice();
+                }, NEXT_ROUND_DELAY_MS);
             }
 
-            function setActionButtonsEnabled(enabled) {
-                btnRoll.disabled = !enabled;
-                btnHold.disabled = !enabled;
+            function animateDice() {
+                diceDisplay.classList.remove("animate-pop");
+                void diceDisplay.offsetWidth; // trigger reflow
+                diceDisplay.classList.add("animate-pop");
             }
 
             // --- UI Update ---
@@ -641,18 +672,13 @@
                 // Left Column Updates
                 diceDisplay.innerText = state.lastRoll;
 
-                // Add pop animation
-                diceDisplay.classList.remove("animate-pop");
-                void diceDisplay.offsetWidth; // trigger reflow
-                diceDisplay.classList.add("animate-pop");
-
                 pendingScoreDisplay.innerText = `${state.pendingScore} 점`;
 
-                setActionButtonsEnabled(!state.gameOver && !state.turnTransitioning);
+                btnRoll.disabled = state.gameOver || state.roundTransitioning;
 
                 if (state.gameOver) {
                     gameOverMsg.classList.remove("d-none");
-                    document.getElementById("winnerName").innerText = state.winner;
+                    document.getElementById("winnerName").innerText = state.winners.join(", ");
                 } else {
                     gameOverMsg.classList.add("d-none");
                 }
@@ -670,28 +696,33 @@
                 }
 
                 // Right Column (Scoreboard) Updates
-                const activePlayerName = state.playerNames[state.currentPlayer];
-                scoreboardTitle.innerHTML = `scoreboard - 현재 <strong>${activePlayerName}</strong>`;
+                const activeCount = state.teamStatus.filter(status => status === "active").length;
+                scoreboardTitle.innerHTML = `scoreboard - <strong>${state.round}라운드</strong> (도전 중 ${activeCount}모둠)`;
 
                 scoreboardContainer.innerHTML = "";
 
                 for (let i = 0; i < state.numPlayers; i++) {
-                    const isCurrentPlayer = (i === state.currentPlayer);
-                    const playerName = state.playerNames[i];
-                    const headerText = isCurrentPlayer ? `👑 ${playerName}` : playerName;
-                    const playerScore = state.playerScores[i];
-                    const deltaScore = (isCurrentPlayer && !state.gameOver) ? state.pendingScore : 0;
+                    const status = state.teamStatus[i];
+                    const isWinner = state.winners.includes(state.playerNames[i]);
+
+                    let deltaText = "";
+                    if (status === "stopped") deltaText = `+${state.securedScores[i]} 점`;
+                    else if (status === "active" && state.pendingScore > 0) deltaText = `↑ ${state.pendingScore} 점`;
+
+                    const buttonText = { active: "스톱", stopped: "✋ 확보", busted: "💥 0점" }[status];
+                    const buttonStyle = { active: "btn-danger", stopped: "btn-success", busted: "btn-secondary" }[status];
 
                     const col = document.createElement("div");
                     col.className = "flex-fill mb-3";
-                    col.style.minWidth = "120px";
 
                     col.innerHTML = `
-                <div class="player-score-card">
-                    <div class="player-name">${headerText}</div>
+                <div class="player-score-card ${status !== "active" && !isWinner ? "team-finished" : ""}">
+                    <div class="player-name">${isWinner ? "👑 " : ""}${state.playerNames[i]}</div>
                     <div class="score-label">총 점수</div>
-                    <div class="total-score">${playerScore}</div>
-                    <div class="delta-score">${deltaScore > 0 ? '↑ ' + deltaScore + ' 점' : ''}</div>
+                    <div class="total-score">${state.playerScores[i]}</div>
+                    <div class="delta-score">${deltaText}</div>
+                    <button type="button" class="btn ${buttonStyle} btn-team-stop mt-2" data-team="${i}"
+                        aria-label="${state.playerNames[i]} ${buttonText}" ${canStop(i) ? "" : "disabled"}>${buttonText}</button>
                 </div>
             `;
                     scoreboardContainer.appendChild(col);
