@@ -91,10 +91,6 @@
       <p class="text-secondary mb-0">정다각형 조각을 이어 전개도를 만들고 접어 보세요. 잘못 만든 전개도는 접다가 끊어져요.</p>
     </header>
 
-    <section class="mb-3" aria-label="만들 정다면체 고르기">
-      <div id="solidButtons" class="d-flex flex-wrap gap-2" role="group" aria-label="만들 정다면체"></div>
-    </section>
-
     <div class="row g-3">
       <section class="col-lg-8" aria-label="작업판">
         <div id="board" class="border rounded-4">
@@ -150,11 +146,11 @@
 
     <section class="border rounded-4 p-3 mt-3" aria-labelledby="foundTitle">
       <div class="d-flex justify-content-between align-items-center mb-2">
-        <h2 id="foundTitle" class="h5 fw-bold mb-0">내가 찾은 전개도 <span id="foundCount" class="text-primary"></span></h2>
+        <h2 id="foundTitle" class="h5 fw-bold mb-0">내가 찾은 전개도</h2>
         <button id="clearFoundButton" type="button" class="btn btn-sm btn-outline-secondary">기록 지우기</button>
       </div>
       <p id="foundEmpty" class="text-secondary mb-0">아직 찾은 전개도가 없어요. 돌리거나 뒤집어 같은 모양은 하나로 세요.</p>
-      <div id="foundList" class="d-flex flex-wrap gap-2"></div>
+      <div id="foundList" class="d-grid gap-3"></div>
     </section>
   </main>
 
@@ -354,6 +350,16 @@
       return members;
     }
 
+    // 가장 많이 쓴 조각의 모양과 조각 수로 만들 입체를 정함 (만들 수 없는 모양이면 undefined)
+    function chooseSolid(polygons, solids) {
+      const countOf = sides => polygons.filter(points => points.length === sides).length;
+      const usable = polygons.map(points => points.length).filter(sides => solids.some(solid => solid.sides === sides));
+      if (!usable.length) return undefined;
+      const mainSides = usable.reduce((best, sides) => countOf(sides) > countOf(best) ? sides : best);
+      const candidates = solids.filter(solid => solid.sides === mainSides);
+      return candidates.find(solid => solid.faceCount >= polygons.length) || candidates[candidates.length - 1];
+    }
+
     // 접기 전에 결과를 모두 계산. problem이 있으면 접기를 시작하지 않음
     function createFoldPlan(polygons, solid) {
       const matching = polygons.map((_, i) => i).filter(i => polygons[i].length === solid.sides);
@@ -361,8 +367,7 @@
       const connections = findConnections(polygons);
       const netCenter = average(polygons.map(average));
       const distanceToCenter = i => magnitude(subtract(average(polygons[i]), netCenter));
-      const candidates = matching.length ? matching : [0];
-      const root = candidates.reduce((best, i) => distanceToCenter(i) < distanceToCenter(best) - 1e-6 ? i : best);
+      const root = matching.reduce((best, i) => distanceToCenter(i) < distanceToCenter(best) - 1e-6 ? i : best);
 
       const hinges = [], visited = new Set([root]), queue = [root], hingeOf = {};
       for (const parent of queue) connections[parent].forEach((link, edge) => {
@@ -374,7 +379,6 @@
         hinges.push(hingeOf[link[0]]);
       });
       if (visited.size < polygons.length) return { problem: '떨어진 조각이 있어요. 모든 조각을 이어 주세요.' };
-      if (!matching.length) return { problem: `${solid.name}를 만들려면 다른 조각이 필요해요.` };
 
       const plan = { solid, polygons, connections, hinges, root, breakEvent: null, missing: [], isSuccess: false };
       plan.isStaged = solid.faceCount >= 12;
@@ -483,7 +487,7 @@
     const pieceOf = sides => PIECES.find(piece => piece.sides === sides);
 
     const state = {
-      solid: SOLIDS[1], pieceSides: 4, tiles: [], nextId: 1, history: [],
+      solid: null, pieceSides: 4, tiles: [], nextId: 1, history: [],
       selectedId: null, hintIds: new Set(), mode: 'build',
       plan: null, prediction: '', progress: 0, targetProgress: 0,
       isBroken: false, breakTime: 0, isReported: false
@@ -783,8 +787,11 @@
     }
 
     function startFold() {
-      const plan = createFoldPlan(getPolygons(), state.solid);
+      const solid = chooseSolid(getPolygons(), SOLIDS);
+      if (!solid) return showMessage('이 조각만으로는 정다면체를 만들 수 없어요. 왜 그럴까요?', 'warning');
+      const plan = createFoldPlan(getPolygons(), solid);
       if (plan.problem) return showMessage(plan.problem, 'warning');
+      state.solid = solid;
       state.plan = plan;
       state.mode = 'fold';
       state.prediction = '';
@@ -838,7 +845,7 @@
     }
 
     function breakNet() {
-      const { solid, breakEvent } = state.plan;
+      const { breakEvent } = state.plan;
       state.isBroken = true;
       state.breakTime = 0;
       state.progress = state.targetProgress = breakEvent.progress;
@@ -851,7 +858,7 @@
         vertexLoop: '한 꼭짓점 둘레가 빈틈없이 이어져 있어 접을 수 없어요.',
         loop: '조각이 고리처럼 빙 둘러 이어져 있어 접을 수 없어요.',
         overlap: '두 조각이 같은 자리에 오려고 해요.',
-        mismatch: `이 조각은 ${solid.name}의 면이 될 수 없어요.`
+        mismatch: '모양이 다른 조각이 섞여 있어요. 정다면체는 모든 면이 합동이에요.'
       };
       showMessage(`툭! 끊어졌어요. ${reasons[breakEvent.reason]}${getPredictionResult(false)}`, 'danger');
       byId('foldSlider').disabled = byId('playButton').disabled = true;
@@ -961,38 +968,16 @@
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(foundNets)); } catch (error) { console.warn('기록을 저장할 수 없습니다.', error); }
     }
     function renderFoundNets() {
-      const { id, name, netGoal } = state.solid, found = foundNets[id] || [];
-      byId('foundCount').textContent = netGoal > 1 ? `${found.length} / ${netGoal}` : `${found.length}개`;
-      byId('foundEmpty').classList.toggle('d-none', found.length > 0);
-      byId('clearFoundButton').disabled = !found.length;
-      byId('foundList').innerHTML = found.map((net, i) =>
-        `<div class="border rounded-3 p-1" role="img" aria-label="${name} 전개도 ${i + 1}">${createPolygonSvg(net.polygons, 'net-thumbnail')}</div>`).join('');
+      const groups = SOLIDS.map(solid => ({ ...solid, found: foundNets[solid.id] || [] })).filter(group => group.found.length);
+      byId('foundEmpty').classList.toggle('d-none', groups.length > 0);
+      byId('clearFoundButton').disabled = !groups.length;
+      byId('foundList').innerHTML = groups.map(({ name, netGoal, found }) => `
+        <div>
+          <h3 class="h6 fw-bold mb-2">${name} <span class="text-primary">${netGoal > 1 ? `${found.length} / ${netGoal}` : `${found.length}개`}</span></h3>
+          <div class="d-flex flex-wrap gap-2">${found.map((net, i) =>
+            `<div class="border rounded-3 p-1" role="img" aria-label="${name} 전개도 ${i + 1}">${createPolygonSvg(net.polygons, 'net-thumbnail')}</div>`).join('')}</div>
+        </div>`).join('');
     }
-
-    /* ===== 목표 입체 고르기 ===== */
-    function selectSolid(solid) {
-      state.solid = solid;
-      returnToBuild();
-      state.hintIds.clear();
-      showMessage();
-      document.querySelectorAll('[data-solid]').forEach(button => {
-        const isActive = button.dataset.solid === solid.id;
-        button.classList.toggle('btn-primary', isActive);
-        button.classList.toggle('btn-outline-primary', !isActive);
-        button.setAttribute('aria-pressed', isActive);
-      });
-      renderBuild();
-      renderFoundNets();
-    }
-    SOLIDS.forEach(solid => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'btn';
-      button.dataset.solid = solid.id;
-      button.textContent = solid.name;
-      button.addEventListener('click', () => selectSolid(solid));
-      byId('solidButtons').append(button);
-    });
 
     /* ===== 카메라와 화면 갱신 ===== */
     let cameraGoal = { phi: 0.001, theta: 0 };
@@ -1054,8 +1039,8 @@
     byId('foldSlider').addEventListener('input', event => { state.targetProgress = event.target.value / 100; });
     document.querySelectorAll('[data-prediction]').forEach(button => button.addEventListener('click', () => choosePrediction(button.dataset.prediction)));
     byId('clearFoundButton').addEventListener('click', () => {
-      if (!confirm(`${state.solid.name}에서 찾은 전개도 기록을 지울까요?`)) return;
-      delete foundNets[state.solid.id];
+      if (!confirm('찾은 전개도 기록을 모두 지울까요?')) return;
+      foundNets = {};
       saveFoundNets();
       renderFoundNets();
     });
@@ -1065,7 +1050,7 @@
     });
 
     resizeBoard();
-    selectSolid(state.solid);
+    renderFoundNets();
     selectPiece(state.pieceSides);
     requestAnimationFrame(animate);
   </script>
