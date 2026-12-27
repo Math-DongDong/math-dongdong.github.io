@@ -139,6 +139,27 @@
 
 > 위 수치(획득·사용 포인트, 40마리, 소환 확률 등)는 시작값입니다. 1인·2인·3인으로 시험한 뒤 조정합니다.
 
+### 2-5. 캐릭터 에셋 (제작 완료)
+
+위치: `assets/images/rational_coop_defense/` (게임 페이지 기준 `../../../assets/images/rational_coop_defense/`). 배경이 투명한 정사각형 SVG이며 `<img>`로 불러옵니다. 외부 글꼴이나 이미지는 쓰지 않습니다.
+
+**영웅 (`heroes/`)** — 파일 이름의 앞부분이 등급입니다. `heroes.*.kind`에는 등급을 뺀 이름(`plus_swordsman`)을 저장합니다.
+
+| 등급 | `grade` | 파일 |
+|---|---|---|
+| 일반 | 0 | `common_plus_swordsman` 덧셈 검사 · `common_minus_archer` 뺄셈 궁수 · `common_number_mage` 숫자 마법사 |
+| 희귀 | 1 | `rare_times_dualblade` 곱셈 쌍검사 · `rare_divide_lancer` 나눗셈 창기사 · `rare_fraction_alchemist` 분수 연금술사 |
+| 영웅 | 2 | `epic_power_pyromancer` 거듭제곱 화염술사 · `epic_reciprocal_ninja` 역수 닌자 |
+| 전설 | 3 | `legend_absolute_guardian` 절댓값 수호기사 · `legend_zero_archmage` 영(0)의 대마법사 |
+
+- 전설은 최고 등급이므로 더 합쳐지지 않습니다.
+- 종류를 8종(전설 제외)으로 제한해, 합성 대기 영웅은 최대 16명(종류별 2명)입니다. 18칸 필드가 합성할 수 없는 영웅으로 쉽게 막히지 않습니다.
+- 소유한 팀원의 색은 그림에 넣지 않았으므로 게임에서 CSS로 발밑에 표시합니다.
+
+**몬스터 (`monsters/`)** — `w01_slime` · `w02_goblin` · `w03_skeleton` · `w04_sign_wizard`(중간보스) · `w05_orc` · `w06_shadow_archer` · `w07_power_golem`(중간보스) · `w08_reciprocal_drake` · `w09_dark_knight` · `w10_demon_king`(최종 보스)
+
+- 일반 몬스터는 약 28px, 중간보스는 44px, 최종 보스는 56px로 표시합니다.
+
 ---
 
 ## 3. 모바일 최적화 UI/UX 설계 (핵심 요구사항)
@@ -230,7 +251,7 @@
         "activeCount": 3,
         "lastTickAt": 1700000002000,
         "monsters": { "m12": { "type": "skeleton", "hp": 145, "maxHp": 300, "spawnAt": 1700000000000 } },
-        "heroes": { "c4": { "kind": "mage", "grade": 1, "owner": "용감한 사자" } },
+        "heroes": { "c4": { "kind": "times_dualblade", "grade": 1, "owner": "용감한 사자" } },
         "points": { "용감한 사자": 85, "파란 토끼": 40, "빠른 여우": 12 },
         "upgrade": 2,
         "meteorPaid": { "용감한 사자": true },
