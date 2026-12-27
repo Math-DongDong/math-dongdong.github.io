@@ -63,8 +63,10 @@
         .cell { position:relative; border:1px dashed #ffffff38; border-radius:6px; min-width:0; min-height:0;
                 display:flex; align-items:center; justify-content:center; }
         .cell.g1 { background:#2478c455; } .cell.g2 { background:#7a3fc066; } .cell.g3 { background:#ffd24a77; }
-        .cell img { position:relative; width:100%; height:100%; max-width:84px; max-height:84px; object-fit:contain; }
-        .cell::before { content:''; position:absolute; left:18%; right:18%; bottom:4%; height:16%; border-radius:50%; background:var(--owner, transparent); }
+        .cell img { position:relative; width:100%; height:100%; max-width:var(--hero, 84px); max-height:var(--hero, 84px); object-fit:contain; }
+        /* 주인 색 발판: 칸이 커져도 영웅의 발밑에 붙어 있습니다 */
+        .cell::before { content:''; position:absolute; left:50%; top:calc(50% + min(38%, var(--hero, 84px) * .42)); width:min(64%, var(--hero, 84px) * .7); height:min(16%, var(--hero, 84px) * .17);
+                        transform:translate(-50%, -50%); border-radius:50%; background:var(--owner, transparent); }
         .monster { position:absolute; left:0; top:0; width:var(--size); margin:calc(var(--size) / -2) 0 0 calc(var(--size) / -2); will-change:transform; }
         .monster img { display:block; width:100%; height:var(--size); }
         .monster .shield { position:absolute; left:-25%; top:-25%; width:150%; height:calc(var(--size) * 1.5); }
@@ -109,9 +111,10 @@
         .g-keys .key-enter { grid-column:span 2; border:0; background:#c8321f; color:#fff; font-size:18px; }
         .g-keys .key-enter:active { background:#9d2414; }
 
-        #game-cover { position:absolute; inset:0; z-index:10; display:flex; align-items:center; justify-content:center; padding:1rem;
+        #game-cover { position:absolute; inset:0; z-index:10; display:flex; padding:1rem;
                       background:rgba(24, 36, 18, .8); text-align:center; overflow:auto; }
-        .result-card { width:100%; max-width:420px; background:#fff; border-radius:20px; padding:1.25rem; word-break:keep-all; }
+        /* 가운데 정렬은 margin 으로: 화면보다 길어도 위쪽이 잘리지 않고 스크롤됩니다 */
+        .result-card { width:100%; max-width:420px; margin:auto; background:#fff; border-radius:20px; padding:1.25rem; word-break:keep-all; }
 
         /* 가로 화면·PC: 왼쪽 전장, 오른쪽 문제와 키패드 */
         @media (orientation:landscape) and (max-height:600px), (min-width:992px) {
@@ -124,8 +127,11 @@
             #question-box { font-size:24px; height:auto; min-height:48px; }
             .g-keys button { height:clamp(38px, 14vh, 48px); }
             .g-head, .g-shop { height:44px; }
+            #game-cover { padding:.4rem; } .result-card { max-width:520px; padding:.6rem 1.25rem; }
+            .result-card img { width:44px; height:44px; } .result-card h2 { font-size:1.3rem; } .result-card .mb-3 { margin-bottom:.4rem !important; }
         }
         @media (min-width:992px) and (min-height:601px) {
+            #arena { --hero:112px; }
             .g-head, .g-shop { height:56px; } .g-head { font-size:17px; padding:0 18px; } .name-chip { font-size:15px; line-height:26px; padding:0 12px; }
             #my-points { font-size:22px; min-width:70px; } .shop-btn { height:42px; font-size:16px; }
             #question-box { font-size:44px; height:110px; } #input-box { height:56px; line-height:52px; font-size:28px; width:100%; max-width:420px; margin:0 auto; }
@@ -792,7 +798,15 @@
         const serverNow = () => Date.now() + serverOffset;
         const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
         /** 이름표에 넣을 짧은 이름: '용감한 사자' → '사자' */
-        const shortName = (nick) => nick === currentUser ? '나' : String(nick).trim().split(/\s+/).pop().slice(0, 3);
+        /** 이름표용 짧은 이름. 같은 동물이 둘이면 앞말(날렵한·따뜻한)로 구별합니다. */
+        function shortName(nick) {
+            if (nick === currentUser) return '나';
+            const words = (n) => String(n).trim().split(/\s+/);
+            const lastWord = (n) => words(n).pop().slice(0, 4);
+            const isSame = (team?.order || []).some(n => n !== nick && n !== currentUser && lastWord(n) === lastWord(nick));
+            if (!isSame) return lastWord(nick);
+            return words(nick).length > 1 ? words(nick)[0].slice(0, 4) : String(nick).slice(-4);
+        }
         const heroImage = (h) => {
             const g = safeNumber(h.g);
             return HEROES[g]?.includes(h.k) ? `${ASSETS}/heroes/${GRADE_KEYS[g]}_${h.k}.svg` : '';
@@ -1029,13 +1043,14 @@
         }
         async function beat() {
             await changePlayer(p => { p.lastHeartbeat = serverNow(); p.status = document.hidden ? 'away' : 'online'; });
-            if (!isKicked && currentRoom && $('waiting-section').style.display === 'block') {
+            if (!isKicked && currentRoom && isQueued) {
                 update(waitRef(), { alive: serverTimestamp(), visible: !document.hidden }).catch(() => { });
             }
         }
 
         // ② 물러날 때 onDisconnect 예약을 반드시 취소합니다.
         function cleanupAll() {
+            isQueued = false;
             if (currentRoom && currentUser) {
                 [playerRef(), waitRef(), currentTeamId && myAwayRef(currentTeamId)].filter(Boolean)
                     .forEach(r => { onDisconnect(r).cancel().catch(() => { }); });
@@ -1078,11 +1093,13 @@
             waitingTimer = setInterval(() => { updateWaitingMessage(); attemptMatch(); }, 1000);
         }
 
+        let isQueued = false;   // 대기열에 내 칸이 있을 때만 생존 신호를 보냅니다 (빈 칸을 되살리지 않게)
         async function joinQueue() {
             await set(waitRef(), {
                 ts: serverTimestamp(), alive: serverTimestamp(), visible: !document.hidden,
                 last: lastTeammates.length ? lastTeammates : null
             });
+            isQueued = true;
             onDisconnect(waitRef()).remove().catch(() => { });
         }
 
@@ -1174,6 +1191,7 @@
             clearInterval(waitingTimer);
             if (unsubWaiting) { unsubWaiting(); unsubWaiting = null; }
             if (unsubTeamPtr) { unsubTeamPtr(); unsubTeamPtr = null; }
+            isQueued = false;
             onDisconnect(waitRef()).cancel().catch(() => { });
             remove(waitRef()).catch(() => { });
 
@@ -1301,7 +1319,7 @@
         const monsterSize = (m) => m.b === 2 ? 60 : m.b === 1 ? 46 : 30;
         /** 길을 따라간 위치 (왼쪽 아래에서 출발해 시계 방향). 보스는 커서 필드 쪽으로 겹칩니다. */
         function monsterPosition(m, now) {
-            const inset = Math.max(18, monsterSize(m) / 2 + 3);
+            const inset = m.b === 2 ? 47 : Math.max(18, monsterSize(m) / 2 + 3);   // 마왕은 실드(1.5배)까지 보이게
             const w = arenaSize.w - inset * 2, h = arenaSize.h - inset * 2;
             let d = (Math.max(0, now - m.s) % LOOP_MS) / LOOP_MS * 2 * (w + h);
             if (d < h) return { x: inset, y: inset + h - d };
@@ -1585,7 +1603,7 @@
             if (!team || team.phase !== 'playing') return;
             const cover = $('game-cover');
             cover.classList.toggle('d-none', roomStatus !== 'paused');
-            if (roomStatus === 'paused') cover.innerHTML = '<div class="text-white"><div class="display-3">⏸</div><p class="fs-3 fw-bold mb-0">선생님이 잠시 멈췄어요</p></div>';
+            if (roomStatus === 'paused') cover.innerHTML = '<div class="text-white m-auto"><div class="display-3">⏸</div><p class="fs-3 fw-bold mb-0">선생님이 잠시 멈췄어요</p></div>';
             renderTeam(team);
         }
         function endTeam(teamId) {
