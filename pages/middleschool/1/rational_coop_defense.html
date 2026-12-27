@@ -249,7 +249,6 @@
                     <div class="dash-stat-box mb-3 d-flex flex-wrap align-items-center gap-2">
                         <span class="badge fs-6" id="admin-status">-</span>
                         <button type="button" class="btn btn-success fw-bold" id="btn-start">▶ 디펜스 시작</button>
-                        <button type="button" class="btn btn-warning fw-bold" id="btn-pause">⏸ 일시정지</button>
                         <button type="button" class="btn btn-outline-danger fw-bold" id="btn-end">⏹ 전체 종료</button>
                         <div class="form-check form-switch ms-lg-2 mb-0">
                             <input class="form-check-input" type="checkbox" role="switch" id="toggle-solo">
@@ -547,17 +546,12 @@
         }
 
         // ── 시간의 흐름 ── 팀 리더 한 명이 2초마다 부릅니다
-        /** pause: { pausedAt, resumedAt } — 일시정지한 만큼 시계를 뒤로 밉니다. */
-        function applyTick(t, now, pause = null) {
+        function applyTick(t, now) {
             if (!t || t.phase !== 'playing') return;
             let gap = now - t.lastTickAt;
             if (gap < TICK_MS * 0.8) return;             // 다른 팀원이 방금 처리함
 
-            let shift = 0;
-            if (pause?.resumedAt && pause.pausedAt && t.lastTickAt < pause.resumedAt) {
-                shift += pause.resumedAt - Math.max(pause.pausedAt, t.lastTickAt);
-            }
-            if (gap - shift > MAX_GAP_MS) shift = gap - MAX_GAP_MS;   // 모두 자리를 비웠던 시간
+            const shift = Math.max(0, gap - MAX_GAP_MS);  // 모두 자리를 비웠던 시간만큼 시계를 뒤로 밉니다
             if (shift > 0) {
                 t.waveStartedAt += shift;
                 Object.values(t.monsters).forEach(m => { m.s += shift; });
@@ -1029,7 +1023,7 @@
             });
         }
 
-        /** 방 상태(시작·일시정지·종료)와 설정. 첫 값을 받은 뒤에 넘어갑니다. */
+        /** 방 상태(시작·종료)와 설정. 첫 값을 받은 뒤에 넘어갑니다. */
         function subscribeRoom() {
             unsubRoom.forEach(u => u());
             const watch = (path, apply) => new Promise(resolve => {
@@ -1048,7 +1042,6 @@
             if (roomStatus === 'ended') {
                 changeTeam(t => t.phase === 'playing' ? finishTeam(t, 'ended', 'teacher', serverNow()) : undefined);
             }
-            renderPause();
         }
 
         async function startHeartbeat() {
@@ -1155,7 +1148,6 @@
             const left = active.length ? Math.max(0, Math.ceil((WAIT_LIMIT_MS - searchedMs(waitersCache[active[0]])) / 1000)) : 0;
             let text = '팀을 만드는 중…';
             if (roomStatus === 'waiting') text = '선생님이 시작하면 팀이 만들어져요.';
-            else if (roomStatus === 'paused') text = '선생님이 잠시 멈췄어요.';
             else if (roomStatus === 'ended') text = '디펜스가 끝났어요. 선생님의 안내를 기다려주세요.';
             else if (active.length <= 1 && roomSettings.allowSolo) text = left ? `팀원을 찾는 중… ${left}초 뒤 아무도 없으면 혼자 시작해요.` : '혼자 시작하는 중…';
             else if (active.length <= 1) text = '팀원을 찾는 중… 친구가 들어오면 시작해요.';
@@ -1251,7 +1243,7 @@
             gameTimer = setInterval(maybeTick, 250);
             cancelAnimationFrame(frameId);
             frameId = requestAnimationFrame(drawFrame);
-            renderPause();
+            renderTeam(team);
         }
         function stopGameLoop() {
             clearInterval(gameTimer); gameTimer = null;
@@ -1282,7 +1274,7 @@
             if (order < 0) return;
             if (now - team.lastTickAt < (order === 0 ? TICK_MS : LEADER_STALE_MS + order * 1000)) return;
             isTicking = true;
-            changeTeam(t => applyTick(t, serverNow(), roomControl)).finally(() => { isTicking = false; });
+            changeTeam(t => applyTick(t, serverNow())).finally(() => { isTicking = false; });
         }
 
         // ── 그리기 ──
@@ -1291,12 +1283,8 @@
         $('field').innerHTML = cellsHtml;
         const ownerColor = (nick) => OWNER_COLORS[Math.max(0, team.order.indexOf(nick)) % OWNER_COLORS.length];
 
-        /** 화면에 쓰는 시각. 일시정지하거나 틱이 멈추면 몬스터도 제자리에 섭니다. */
-        function viewNow() {
-            const now = serverNow();
-            const isPaused = roomStatus === 'paused' || (roomControl.resumedAt > roomControl.pausedAt && team.lastTickAt < roomControl.resumedAt && team.lastTickAt > roomControl.pausedAt - MAX_GAP_MS);
-            return Math.min(isPaused ? safeNumber(roomControl.pausedAt, now) : now, team.lastTickAt + MAX_GAP_MS);
-        }
+        /** 화면에 쓰는 시각. 틱이 멈추면 몬스터도 제자리에 섭니다. */
+        const viewNow = () => Math.min(serverNow(), team.lastTickAt + MAX_GAP_MS);
 
         function renderTeam(before) {
             const now = serverNow();
@@ -1633,14 +1621,7 @@
         });
         $('btn-meteor').addEventListener('click', () => spendWith(t => applyMeteorPay(t, currentUser, serverNow())));
 
-        // ── 일시정지·결과 ──
-        function renderPause() {
-            if (!team || team.phase !== 'playing') return;
-            const cover = $('game-cover');
-            cover.classList.toggle('d-none', roomStatus !== 'paused');
-            if (roomStatus === 'paused') cover.innerHTML = '<div class="text-white m-auto"><div class="display-3">⏸</div><p class="fs-3 fw-bold mb-0">선생님이 잠시 멈췄어요</p></div>';
-            renderTeam(team);
-        }
+        // ── 결과 ──
         function endTeam(teamId) {
             stopGameLoop();
             if (unsubTeam) { unsubTeam(); unsubTeam = null; }
@@ -1683,7 +1664,7 @@
         let openStudent = null;
         const STATUS_LABEL = {
             waiting: ['시작 전', 'bg-secondary'], playing: ['진행 중', 'bg-success'],
-            paused: ['일시정지', 'bg-warning text-dark'], ended: ['종료됨', 'bg-dark']
+            ended: ['종료됨', 'bg-dark']
         };
 
         const isDenied = (e) => /permission[_-]denied/i.test(`${e?.code || ''} ${e?.message || ''}`);
@@ -1817,10 +1798,7 @@
             try { await update(ref(db, `rooms/${adminRoom}`), patch); }
             catch (e) { console.error(e); await customAlert('오류', '상태를 바꾸지 못했습니다.<br>교사 권한을 확인해주세요.'); }
         }
-        $('btn-start').addEventListener('click', () => adminStatus === 'paused'
-            ? setRoomStatus({ status: 'playing', 'control/resumedAt': serverTimestamp() })
-            : setRoomStatus({ status: 'playing', control: { startedAt: serverTimestamp() } }));
-        $('btn-pause').addEventListener('click', () => setRoomStatus({ status: 'paused', 'control/pausedAt': serverTimestamp() }));
+        $('btn-start').addEventListener('click', () => setRoomStatus({ status: 'playing', control: { startedAt: serverTimestamp() } }));
         $('btn-end').addEventListener('click', async () => {
             if (await customConfirm('전체 종료', '진행 중인 모든 팀의 디펜스를 끝낼까요?<br>학생 기록은 그대로 남습니다.')) setRoomStatus({ status: 'ended' });
         });
@@ -1860,10 +1838,8 @@
             const [label, tone] = STATUS_LABEL[adminStatus] || STATUS_LABEL.waiting;
             $('admin-status').textContent = label;
             $('admin-status').className = `badge fs-6 ${tone}`;
-            $('btn-start').textContent = adminStatus === 'paused' ? '▶ 이어서 진행' : '▶ 디펜스 시작';
             $('btn-start').disabled = adminStatus === 'playing';
-            $('btn-pause').disabled = adminStatus !== 'playing';
-            $('btn-end').disabled = !['playing', 'paused'].includes(adminStatus);
+            $('btn-end').disabled = adminStatus !== 'playing';
             $('toggle-solo').checked = adminSettings.allowSolo === true;
             $('admin-topic').textContent = `📘 ${topicOf(adminSettings.topicMode).name}`;
 
@@ -1935,11 +1911,6 @@
             $('admin-teams-count').textContent = `진행 ${playing.length}팀`;
             const names = (t, active) => t.order.map((n, i) =>
                 `<span class="${!active || active.includes(n) ? '' : 'text-decoration-line-through text-muted'}" style="color:${OWNER_COLORS[i % 3]}">${escapeHtml(n)}${t.paid[n] ? ' ☄️' : ''}</span>`).join(' · ');
-            const eventText = (t) => {
-                const e = t.events[t.events.length - 1], who = escapeHtml(e?.by || '');
-                return { summon: `🎲 ${who} ${GRADE_NAMES[safeNumber(e?.g)] || ''} 영웅 소환`, merge: `✨ ${who} ${GRADE_NAMES[safeNumber(e?.g)] || ''} 영웅 합성`,
-                    upgrade: `⬆️ ${who} 팀 강화`, sweep: `🧹 ${who} 긴급 제거`, paid: `☄️ ${who} 메테오 준비`, meteor: '☄️ 합동 메테오 발동!', wave: `Wave ${t.wave} 시작`, boss: '⚠️ 보스 등장' }[e?.type] || '&nbsp;';
-            };
             $('admin-teams').innerHTML = playing.sort((a, b) => monsterCount(b.t) - monsterCount(a.t)).map(({ t }) => {
                 const count = monsterCount(t), active = activeMembers(t, now), info = waveInfo(t) || topicOf(t.topicMode).waves[0];
                 const isStuck = adminStatus === 'playing' && now - t.lastTickAt > 60000;
@@ -1949,8 +1920,7 @@
                         <div class="small fw-bold">${names(t, active)}</div></div>
                         <span class="badge ${isStuck ? 'bg-secondary' : 'bg-light text-dark border'}">${isStuck ? '연결 없음' : `${active.length}/${t.order.length}명`}</span></div>
                     <div class="d-flex align-items-center gap-2"><div class="progress flex-grow-1" style="height:10px"><div class="progress-bar ${count >= DANGER_COUNT ? 'bg-danger' : 'bg-success'}" style="width:${count / FIELD_LIMIT * 100}%"></div></div>
-                        <span class="small fw-bold">👾 ${count}/${FIELD_LIMIT}</span></div>
-                    <div class="small text-muted text-truncate mt-1">${eventText(t)}</div></div></div>`;
+                        <span class="small fw-bold">👾 ${count}/${FIELD_LIMIT}</span></div></div></div>`;
             }).join('') + finished.map(({ t }) => `<div class="col-md-6 col-xl-4"><div class="team-card done">
                     <div class="fw-bold">${{ victory: '🏆 승리', defeat: '💥 패배', ended: '⏹ 종료' }[t.phase] || ''} <span class="small text-muted">Wave ${t.wave}/${waveCount(t)}</span></div>
                     <div class="small fw-bold">${names(t)}</div></div></div>`).join('')
