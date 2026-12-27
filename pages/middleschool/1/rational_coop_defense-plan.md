@@ -1,4 +1,4 @@
-# 정수와 유리수 협동 디펜스 (모바일 최적화 실시간 협동형) 설계 문서
+# 사칙연산 협동 디펜스 (모바일 최적화 실시간 협동형) 설계 문서
 
 > **문서 목적**: [plus_minus.html](file:///c:/Users/jjes0/OneDrive/Desktop/VibeCoding/math-dongdong.github.io/pages/middleschool/1/plus_minus.html) (덧셈·뺄셈 4단계)과 [multiply_divide.html](file:///c:/Users/jjes0/OneDrive/Desktop/VibeCoding/math-dongdong.github.io/pages/middleschool/1/multiply_divide.html) (곱셈·나눗셈 6단계)의 문제 생성 및 난이도 체계를 결합하여, **랜덤으로 만난 3인(부족하면 2인) 팀이 계산 문제를 풀어 모은 포인트로 영웅을 소환·강화하고 스킬을 써서, 길을 도는 몬스터가 쌓이지 않게 막는 모바일 최적화 협동 디펜스 게임**을 구현하기 위한 설계 문서입니다.
 >
@@ -22,7 +22,7 @@
 |---|---|
 | `js/firebase-config.js` | 전용 RTDB `rtdbRationalDefense` (`basic-operations-defense`) 연결 — 완료 |
 | `pages/admin/account_manager.html` | `RTDBS` 배열에 추가 — 완료. **규칙을 게시한 뒤 관리자가 `[권한 동기화]`를 실행해야 합니다** |
-| `js/navbar.js` | `NAVBAR_DATA.middleschool.menu` 중 `"중1 수학"` `items`에 `{ "name": "유리수 협동 디펜스", "path": "pages/middleschool/1/rational_coop_defense.html" }` 추가 |
+| `js/navbar.js` | `NAVBAR_DATA.middleschool.menu` 중 `"중1 수학"` `items`에 `{ "name": "사칙연산 협동 디펜스", "path": "pages/middleschool/1/rational_coop_defense.html" }` 추가 |
 | `sitemap.xml` | 신규 URL 등록 (선택) |
 
 ### 1-3. 게임 페이지(`pages/middleschool/1/rational_coop_defense.html`)에서 불러올 공용 모듈 및 경로
@@ -37,7 +37,7 @@
    - Bootstrap Bundle JS (5.3.2)
    - SheetJS (엑셀 다운로드용, `plus_minus.html`과 동일): `https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js`
    - 네비게이션바: `../../../js/navbar.js`
-   - 대시보드 헤더: `../../../js/dashboard-header.js?v=4.2` (`data-title="유리수 협동 디펜스 대시보드"`, `data-export="true"`, `data-select-id="admin-room-select"`)
+   - 대시보드 헤더: `../../../js/dashboard-header.js?v=4.2` (`data-title="사칙연산 협동 디펜스 대시보드"`, `data-export="true"`, `data-select-id="admin-room-select"`)
 3. **ES Module Imports (`<script type="module">`)**:
    - `../../../js/firebase-config.js` → `db as fsdb`, 실시간 전투용 RTDB 인스턴스(`db`)
    - `../../../js/room-auth.js?v=4.5` → `renderRoomEntrance`, `customAlert`, `customConfirm`, `customPrompt`, `promptRoomMode`, `showPinResetModal`, `isValidRtdbKey`, `rememberEntrance`, `getRoomDeviceTag`, `rerollRoomNickname`, `escapeHtml`, `safeNumber`
@@ -261,7 +261,7 @@
 - 성취도는 Firestore에 따로 저장하지 않습니다. RTDB `players`에 있으며, 방을 지우면 함께 지워지므로 필요한 기록은 엑셀로 내려받습니다.
 
 ### 4-2. Realtime Database (RTDB) 구조 (`rooms/{roomCode}`)
-> **보안 규칙**: `assets/template/firebase/가이드북.md` 8장 "유리수 협동 디펜스 RTDB 규칙"에 게시할 내용이 있습니다.
+> **보안 규칙**: `assets/template/firebase/가이드북.md` 8장 "사칙연산 협동 디펜스 RTDB 규칙"에 게시할 내용이 있습니다.
 
 ```json
 {
@@ -322,7 +322,12 @@
 2. **학급 요약 카드 (`.dash-stat-box`)**:
    - 총 획득 포인트 / 학급 평균 정답률 / **취약 단원 TOP 1** (예: `Lv.3 음수 뺄셈` 또는 `Lv.3 거듭제곱` 정답률 최저 구간 자동 강조)
 3. **참가자 기여도 및 성취도 표**:
-   - `상태(접속중/다른화면/끊김)` | `학번(토글)` | `닉네임` | `획득 포인트(MVP 순 정렬)` | `정답/시도(정답률%)` | `최대 콤보`
+   - `상태(접속중/다른화면/끊김)` | `학번(토글)` | `닉네임` | `종합 성취수준` | `어디까지 가능?(보충 단계)` | `획득 포인트(MVP 순 정렬)` | `정답/시도(정답률%)` | `최대 콤보`
+   - **종합 성취수준** (`getAchievement()` 한 곳에서 판정, 표·상세 모달·엑셀이 같은 값을 씀): 도달 웨이브는 팀원 덕을 볼 수 있어 쓰지 않고 본인이 푼 단계별 정답률로 판정
+     - 단계별: 3번 이상 풀어 정답률 70% 이상 `가능`, 미만 `보충`, 3번 미만 `문제 부족`
+     - 도달 단계: `가능`이면서 거기까지의 가능 단계가 보충 단계의 3배 이상인 가장 높은 단계 (우연히 맞힌 높은 단계를 거름)
+     - `상` 전체 단계의 2/3 이상, `중` 1/3 이상, `하` 그 아래. 더 높은 단계에서 막힌 기록이 아직 없으면 `판정 중`
+     - 모의실험(10단계, 한 판): 실제 실력과 상·중·하 일치 90~98%, 두 판이면 97~100%
    - 행 클릭 시 학생 상세 모달: 10단계(또는 선택 모드별) 레벨별 정오답 막대 그래프 확인 (기존 `plus_minus.html`의 `#dashLevelAcc` UI 재사용)
    - `[엑셀 다운로드]` 버튼으로 학생별 점수, 정답률, 레벨별 정오답 결과 내려받기 지원
 
