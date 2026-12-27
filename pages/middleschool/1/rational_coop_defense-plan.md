@@ -139,7 +139,7 @@
 
 > 위 수치(획득·사용 포인트, 40마리, 소환 확률 등)는 시작값입니다. 1인·2인·3인으로 시험한 뒤 조정합니다.
 
-### 2-5. 캐릭터 에셋 (제작 완료)
+### 2-5. 캐릭터·효과 에셋 (제작 완료)
 
 위치: `assets/images/rational_coop_defense/` (게임 페이지 기준 `../../../assets/images/rational_coop_defense/`). 배경이 투명한 정사각형 SVG이며 `<img>`로 불러옵니다. 외부 글꼴이나 이미지는 쓰지 않습니다.
 
@@ -158,7 +158,25 @@
 
 **몬스터 (`monsters/`)** — `w01_slime` · `w02_goblin` · `w03_skeleton` · `w04_sign_wizard`(중간보스) · `w05_orc` · `w06_shadow_archer` · `w07_power_golem`(중간보스) · `w08_reciprocal_drake` · `w09_dark_knight` · `w10_demon_king`(최종 보스)
 
-- 일반 몬스터는 약 28px, 중간보스는 44px, 최종 보스는 56px로 표시합니다.
+- 일반 몬스터는 약 28px, 중간보스는 44px, 최종 보스는 56px로 표시합니다. 길 폭이 36px이므로 보스는 화면 밖으로 잘리지 않게 필드 쪽으로 겹쳐 배치합니다.
+
+**효과 (`effects/`)** — 움직임이 없는 그림입니다. 이동·확대·사라짐은 CSS `transform`, `opacity`로 넣습니다.
+
+| 파일 | 쓰는 때 | 크기 |
+|---|---|---|
+| `shot_{영웅 kind}` (10종) | 영웅 자동 공격. 예: `shot_minus_archer` | 26px |
+| `hit_spark` / `defeat_puff` | 몬스터 피격 / 처치 | 30 / 34px |
+| `spawn_portal` | 오답으로 몬스터 1마리 추가 등장 | 34px |
+| `summon_common` · `summon_rare` · `summon_epic` · `summon_legend` | 등급별 소환 (영웅 뒤에 배치) | 64px, 전설 96px |
+| `merge_star` / `upgrade_arrow` | 3명 합성 / 팀 강화 | 56 / 40px |
+| `sweep_wind` | 긴급 제거 | 64px |
+| `meteor` → `meteor_impact` | 합동 메테오 낙하 → 폭발 | 50~80 / 54px |
+| `boss_shield` → `boss_shield_crack` | 보스 실드 → 절반 이하로 깎였을 때 | 보스의 1.5배 |
+| `point_coin` | 포인트 획득·잔액 표시 | 24px |
+
+- 발사체는 모두 오른쪽 방향으로 그렸습니다. 몬스터 쪽으로 회전하되, 숫자나 기호가 뒤집히는 `number_mage`, `fraction_alchemist`, `absolute_guardian`, `zero_archmage`는 회전하지 않습니다.
+- `meteor`는 오른쪽 위에서 왼쪽 아래로 떨어집니다.
+- 효과가 많을 때를 대비해 화면에 동시에 띄우는 발사체는 12개까지로 제한하고, `prefers-reduced-motion`이면 이동 효과를 생략합니다.
 
 ---
 
