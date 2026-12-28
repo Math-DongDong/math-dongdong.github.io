@@ -190,6 +190,13 @@
 
     const scriptTag = document.currentScript;
 
+    // Google 애널리틱스 로드 (관리자 페이지·로컬 제외는 analytics.js에서 처리)
+    if (scriptTag) {
+        const analyticsScript = document.createElement('script');
+        analyticsScript.src = new URL('analytics.js', scriptTag.src).href;
+        document.head.appendChild(analyticsScript);
+    }
+
     // data-no-render="true" 속성이 있으면 네비바 HTML 생성을 수행하지 않음 (index.html 전용)
     if (scriptTag && scriptTag.getAttribute('data-no-render') === 'true') {
         return;

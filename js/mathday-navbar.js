@@ -16,6 +16,13 @@
 (function () {
   const currentScript = document.currentScript;
 
+  // Google 애널리틱스 로드 (관리자 페이지·로컬 제외는 analytics.js에서 처리)
+  if (currentScript) {
+    const analyticsScript = document.createElement('script');
+    analyticsScript.src = new URL('analytics.js', currentScript.src).href;
+    document.head.appendChild(analyticsScript);
+  }
+
   // 사이트 루트까지의 상대 경로 (data-root 속성으로 덮어쓸 수 있음)
   const rootPath = currentScript.getAttribute('data-root') || '../../../../';
 
