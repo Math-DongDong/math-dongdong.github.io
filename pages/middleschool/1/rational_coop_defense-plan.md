@@ -41,7 +41,7 @@
 3. **ES Module Imports (`<script type="module">`)**:
    - `../../../js/firebase-config.js` → `db as fsdb`, 실시간 전투용 RTDB 인스턴스(`db`)
    - `../../../js/room-auth.js?v=4.5` → `renderRoomEntrance`, `customAlert`, `customConfirm`, `customPrompt`, `promptRoomMode`, `showPinResetModal`, `isValidRtdbKey`, `rememberEntrance`, `getRoomDeviceTag`, `rerollRoomNickname`, `escapeHtml`, `safeNumber`
-   - `../../../js/game-kit.js?v=4.7` → `rtdbRoom`, `renderGuestApproval`, `bindDeleteRoomButton`, `bindStudentIdToggle`, `statusBadge`, `buildSidMap`, `heartbeatStatus`
+   - `../../../js/game-kit.js?v=4.7` → `rtdbRoom`, `renderGuestApproval`, `bindDeleteRoomButton`, `bindStudentIdToggle`, `presenceStatus`, `playStatusCell`, `buildSidMap`
    - Firebase SDK `12.16.0` (`firebase-database.js`, `firebase-firestore.js`)
 
 ---
@@ -354,7 +354,7 @@
    - 학급 평균 정답률과 가장 어려워하는 레벨 / 레벨별 평균 정답률(`12/13`) / 평균 풀이 속도 분포(~4초, 4~8초, 8~12초, 12~16초, 16초~)
    - 레벨 이름은 출제 범위 안의 순서입니다. 덧셈·뺄셈 `Lv.1~4`, 곱셈·나눗셈 `Lv.1~6`, 총력전 `Lv.1~10`
 3. **참가자 표** (획득 포인트가 많은 순, 같으면 먼저 들어온 순):
-   - `상태` | `학번(토글)` | `닉네임` | `웨이브`(`진행 중 3/5` 또는 `대기 중`, 나간 학생은 `-`) | `종합 성취수준` | `레벨`(보충 레벨) | **레벨별 정답률**(출제 범위만큼 열이 생김. 빨강 보충, 초록 가능, 회색 문제 부족) | `평균 풀이` | `완주 시간`(이긴 판 중 최단) | `최대 콤보` | `관리`
+   - `학번(토글)` | `닉네임` | `웨이브`(`진행 중 3/5` 또는 `대기 중`, 나간 학생은 `-`) | `종합 성취수준` | `레벨`(보충 레벨) | **레벨별 정답률**(출제 범위만큼 열이 생김. 빨강 보충, 초록 가능, 회색 문제 부족) | `평균 풀이` | `완주 시간`(이긴 판 중 최단) | `최대 콤보` | `플레이`(접속중·다른화면·접속 끊김, 끊긴 지 30분이 지나면 `3회`. 합동 카드게임과 같은 `playStatusCell()`) | `관리`
    - **종합 성취수준** (`getAchievement()` 한 곳에서 판정, 표·상세 모달·엑셀이 같은 값을 씀): 도달 웨이브는 팀원 덕을 볼 수 있어 쓰지 않고 본인이 푼 레벨별 정답률로 판정
      - 레벨별: 3번 이상 풀어 정답률 70% 이상 `가능`, 미만 `보충`, 3번 미만 `문제 부족`
      - 학생의 레벨: `가능`이면서 거기까지의 가능 레벨이 보충 레벨의 3배 이상인 가장 높은 레벨 (우연히 맞힌 높은 레벨을 거름)

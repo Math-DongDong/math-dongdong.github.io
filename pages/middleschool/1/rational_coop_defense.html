@@ -322,7 +322,7 @@
                             <tbody id="admin-players-tbody"></tbody>
                         </table>
                     </div>
-                    <p class="small text-muted mt-2 mb-3">※ 레벨별 정답률에서 <span class="text-danger fw-bold">빨간색</span>은 보충이 필요한 레벨, <span class="text-success fw-bold">초록색</span>은 스스로 풀 수 있는 레벨, 회색은 아직 3번도 풀지 않은 레벨입니다. 획득 포인트가 많은 순서로 나오며, 포인트는 학생을 누르면 볼 수 있습니다. <b>완주 시간</b>은 마왕까지 모두 막아 이긴 판 중 가장 빠른 기록입니다. 정답률과 레벨은 웨이브가 바뀔 때와 판이 끝날 때 새로 고쳐집니다.</p>
+                    <p class="small text-muted mt-2 mb-3">※ 레벨별 정답률에서 <span class="text-danger fw-bold">빨간색</span>은 보충이 필요한 레벨, <span class="text-success fw-bold">초록색</span>은 스스로 풀 수 있는 레벨, 회색은 아직 3번도 풀지 않은 레벨입니다. 획득 포인트가 많은 순서로 나오며, 포인트는 학생을 누르면 볼 수 있습니다. <b>완주 시간</b>은 마왕까지 모두 막아 이긴 판 중 가장 빠른 기록입니다. 정답률과 레벨은 웨이브가 바뀔 때와 판이 끝날 때 새로 고쳐집니다. <b>플레이</b>는 접속 상태이며, 끊긴 지 30분이 지나면 플레이 횟수로 바뀝니다.</p>
 
                     <!-- 성취수준 설명 -->
                     <div class="dash-stat-box" id="achievement-guide"></div>
@@ -380,7 +380,7 @@
         } from "../../../js/room-auth.js?v=4.5";
         import {
             rtdbRoom, renderRoomOptions, renderGuestApproval, bindDeleteRoomButton, bindStudentIdToggle,
-            statusBadge, heartbeatStatus, buildSidMap, escapeHtml, safeNumber
+            presenceStatus, playStatusCell, buildSidMap, escapeHtml, safeNumber
         } from "../../../js/game-kit.js?v=4.7";
         import {
             ref, set, get, update, remove, onValue, serverTimestamp, runTransaction, onDisconnect
@@ -2194,7 +2194,7 @@
             const t = adminTeams[p.currentTeam];
             const isPlaying = t?.phase === 'playing' && !t.left?.[id] && now - safeNumber(t.lastTickAt) < 60000;
             if (isPlaying) return { text: `진행 중 ${safeNumber(t.wave)}/${waveCount(t)}`, tone: 'bg-success' };
-            return adminWaiting[id] || heartbeatStatus(p, { now }).key === 'online' ? { text: '대기 중', tone: 'bg-secondary' } : null;
+            return adminWaiting[id] || ['online', 'away'].includes(presenceStatus(p, now).key) ? { text: '대기 중', tone: 'bg-secondary' } : null;
         }
         /** 학습로그 (최근 판부터): 끝나서 Firestore로 옮긴 판 + 아직 학생 칸에 있는 판(중간저장) */
         function gameLogsOf({ p, nick }) {
@@ -2264,9 +2264,8 @@
 
             // 참가자 표
             renderPlayerRows(list.map((s, i) => {
-                const online = heartbeatStatus(s.p, { now }).key === 'online', grade = achievementOf(s.p), wave = waveStatus(s.id, s.p, now);
+                const online = presenceStatus(s.p, now).key === 'online', grade = achievementOf(s.p), wave = waveStatus(s.id, s.p, now);
                 return { id: s.id, cells: [
-                    statusBadge(s.p, { now }),
                     escapeHtml(sidByNick[s.nick] || '-'),
                     `${i === 0 && s.points ? '👑 ' : ''}${escapeHtml(s.nick)}`,
                     wave ? `<span class="badge fs-6 ${wave.tone}">${wave.text}</span>` : '-',
@@ -2277,6 +2276,7 @@
                     secondsText(averageSeconds(s.p)),
                     safeNumber(s.p.bestClearMs) ? timeText(s.p.bestClearMs) : '-',
                     `${safeNumber(s.p.maxCombo)}`,
+                    playStatusCell(s.p, s.p.plays, now),          // 접속 상태 → 끊긴 지 30분이 지나면 플레이 횟수
                     online ? '-' : '<button type="button" class="btn btn-outline-danger btn-sm btn-kick">강퇴</button>'
                 ] };
             }));
@@ -2285,8 +2285,8 @@
 
         /** 바뀐 칸만 고칩니다. 표를 통째로 다시 그리면 누르는 순간 [강퇴] 버튼이 사라져 눌리지 않습니다. */
         /** [열 이름, 칸 모양]. 레벨 열은 방의 출제 범위만큼 생깁니다 */
-        const playerColumns = () => [['상태', ''], ['학번', 'col-studentid fw-bold text-secondary'], ['닉네임', 'fw-bold'], ['웨이브', ''], ['종합 성취수준', ''], ['레벨', ''],
-            ...roomLevels().map(level => [levelLabel(level).replace(' ', '<br>'), '']), ['평균 풀이', ''], ['완주 시간', ''], ['최대 콤보', ''], ['관리', '']];
+        const playerColumns = () => [['학번', 'col-studentid fw-bold text-secondary'], ['닉네임', 'fw-bold'], ['웨이브', ''], ['종합 성취수준', ''], ['레벨', ''],
+            ...roomLevels().map(level => [levelLabel(level).replace(' ', '<br>'), '']), ['평균 풀이', ''], ['완주 시간', ''], ['최대 콤보', ''], ['플레이', ''], ['관리', '']];
         const LEVEL_TEXT = { able: 'text-success', weak: 'text-danger', unknown: 'text-muted' };
         const levelCell = ({ ok, total }, result) => total
             ? `<div class="fw-bold ${LEVEL_TEXT[result]}">${percentText(ok, total)}</div><div class="small text-muted">${ok}/${total}</div>` : '<span class="text-muted">-</span>';
