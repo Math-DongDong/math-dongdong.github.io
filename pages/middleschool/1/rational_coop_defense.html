@@ -846,36 +846,24 @@
             return index > 0 && Math.random() < 0.4 ? levelsOf(topicMode)[randomInt(0, index - 1)] : level;
         }
 
-        // ── 성취수준 ── 도달 웨이브는 팀원 덕을 볼 수 있어 쓰지 않고, 본인이 푼 단계별 정답률로만 판정합니다.
-        const MASTERY = { minTried: 3, rate: 0.7 };      // 단계별: 3번 이상 풀어 70% 이상이면 가능
+        // ── 성취수준 ── 본인이 맞힌 문제로만 판정합니다 (팀 승패·웨이브는 쓰지 않음)
+        const TOP_LEVEL_NEED = 4;                        // 마지막 레벨의 문제를 이만큼 맞히면 상
+        const MASTERY = { minTried: 3, rate: 0.7 };      // 레벨별 정답률의 색: 3번 이상 풀어 70% 이상이면 가능
         function judgeLevel({ ok, total }) {
             if (total < MASTERY.minTried) return 'unknown';
             return ok / total >= MASTERY.rate ? 'able' : 'weak';
         }
         /**
-         * counts: [{ level, ok, total }] 쉬운 단계부터.
-         * 도달 단계 = '가능'이면서 거기까지의 가능 단계가 보충 단계의 3배 이상인 가장 높은 단계 (우연히 맞힌 높은 단계를 거름)
-         * 상: 전체 단계의 2/3 이상, 중: 1/3 이상, 하: 그 아래. 더 높은 단계의 한계가 아직 안 보이면 '판정 중'
+         * 하: 앞쪽 절반 레벨 (덧셈·뺄셈 Lv.1~2) / 중: 뒤쪽 절반 레벨 / 상: 마지막 레벨에 도달해 그 레벨 문제를 4개 이상 맞힘
+         * counts: [{ level, ok, total }] 쉬운 레벨부터, solved: 맞힌 개수의 합
          */
-        const achievementCuts = (levelCount) => ({ high: Math.ceil(levelCount * 2 / 3), mid: Math.ceil(levelCount / 3) });
-        function getAchievement(counts) {
-            const results = counts.map(judgeLevel);
-            let reach = 0, able = 0, weak = 0;
-            results.forEach((result, i) => {
-                if (result === 'able') able += 1;
-                if (result === 'weak') weak += 1;
-                if (result === 'able' && able >= weak * 3) reach = i + 1;
-            });
-            const cuts = achievementCuts(counts.length), labelOf = (i) => `Lv.${i + 1} ${LEVELS[counts[i].level].short}`;
-            const isLimitSeen = results.slice(reach).includes('weak');
-            const tier = reach >= cuts.high ? { label: '상 (우수)', badge: 'bg-success' }
-                : !isLimitSeen ? { label: '판정 중', badge: 'bg-secondary' }
-                : reach >= cuts.mid ? { label: '중 (보통)', badge: 'bg-warning text-dark' }
+        function getAchievement(topicMode, solved, counts) {
+            const results = counts.map(judgeLevel), reached = levelProgress(topicMode, solved).index + 1;
+            const isTop = reached === counts.length && counts[counts.length - 1].ok >= TOP_LEVEL_NEED;
+            const tier = isTop ? { label: '상 (우수)', badge: 'bg-success' }
+                : reached > counts.length / 2 ? { label: '중 (보통)', badge: 'bg-warning text-dark' }
                 : { label: '하 (보충)', badge: 'bg-danger' };
-            return {
-                ...tier, results, reach,
-                weakNames: counts.map((c, i) => i).filter(i => results[i] === 'weak').map(labelOf)
-            };
+            return { ...tier, results, weakNames: counts.map((c, i) => i).filter(i => results[i] === 'weak').map(i => `Lv.${i + 1} ${LEVELS[counts[i].level].short}`) };
         }
 
         // ── 도감과 칭호 ── 덧셈·뺄셈, 곱셈·나눗셈은 몬스터(정답 수), 총력전은 영웅(직접 소환·합성)
@@ -2218,7 +2206,6 @@
             const row = p?.levels?.[`L${level}`] || {};
             return { ok: safeNumber(row.o), total: safeNumber(row.o) + safeNumber(row.x) };
         };
-        const LEVEL_RESULT = { able: ['가능', 'bg-success'], weak: ['보충', 'bg-danger'], unknown: ['문제 부족', 'bg-secondary'] };
         const LEVEL_COLORS = ['#0d6efd', '#198754', '#b45309', '#0e7490', '#7c3aed', '#db2777', '#dc2626', '#4d7c0f', '#4338ca', '#57534e'];
         const SPEEDS = [[4, '~4초', '#198754'], [8, '4~8초', '#0d6efd'], [12, '8~12초', '#b45309'], [16, '12~16초', '#dc2626'], [Infinity, '16초~', '#212529']];
         /** 이름 · 막대 · 개수 한 줄. 막대가 짧으면 글자를 오른쪽 칸에 적습니다 */
@@ -2263,7 +2250,7 @@
         }
         /** 맞힌 개수로 도달한 가장 높은 레벨 (0부터). 학생 화면의 Lv. 표시와 같습니다 */
         const reachedLevel = (s) => levelProgress(adminSettings.topicMode, s.ok).index;
-        const achievementOf = (p) => getAchievement(roomLevels().map(level => ({ level, ...levelCount(p, level) })));
+        const achievementOf = (p) => getAchievement(adminSettings.topicMode, safeNumber(p.solved), roomLevels().map(level => ({ level, ...levelCount(p, level) })));
         const adminPlayerList = () => Object.entries(adminPlayers).map(([id, p]) => ({
             id, p, nick: String(p.nickname || id), points: safeNumber(p.earnedPoints),
             ok: safeNumber(p.solved), total: safeNumber(p.solved) + safeNumber(p.wrong)
@@ -2298,7 +2285,7 @@
                     escapeHtml(sidByNick[s.nick] || '-'),
                     `${i === 0 && s.points ? '👑 ' : ''}${escapeHtml(s.nick)}`,
                     wave ? `<span class="badge fs-6 ${wave.tone}">${wave.text}</span>` : '-',
-                    `<span class="badge fs-6 ${grade.badge}">${grade.label}</span>`,
+                    s.total ? `<span class="badge fs-6 ${grade.badge}">${grade.label}</span>` : '-',
                     s.best ? `${s.best.toLocaleString()}P` : '-',
                     s.total ? `<span class="badge bg-success">Lv.${reachedLevel(s) + 1}</span>` : '-',
                     ...roomLevels().map((level, i) => levelCell(levelCount(s.p, level), grade.results[i])),
@@ -2367,18 +2354,16 @@
             const s = adminPlayerList().find(x => x.id === openStudent);
             if (!s) return;
             $('studentModalTitle').textContent = `📋 ${s.nick} 님의 전체 이력`;
-            const grade = achievementOf(s.p);
-            $('studentModalLevels').innerHTML = roomLevels().map((level, i) => {
-                const c = levelCount(s.p, level), [name, tone] = LEVEL_RESULT[grade.results[i]];
+            $('studentModalLevels').innerHTML = roomLevels().map(level => {
+                const c = levelCount(s.p, level);
                 return `<div class="col-6 col-md-3"><div class="level-card"><div class="small text-muted fw-bold">${levelLabel(level)}</div>
-                    <div class="fs-4 fw-bold">${percentText(c.ok, c.total)}</div><div class="small text-muted">${c.ok}맞 / ${c.total - c.ok}틀</div>
-                    ${c.total ? `<span class="badge ${tone} mt-1">${name}</span>` : ''}</div></div>`;
+                    <div class="fs-4 fw-bold">${percentText(c.ok, c.total)}</div><div class="small text-muted">${c.ok}맞 / ${c.total - c.ok}틀</div></div></div>`;
             }).join('');
-            const headHtml = ['일시', '획득 포인트', '레벨', '정답률', ...roomLevels().map(level => levelLabel(level).replace(' ', '<br>')), '평균 풀이 시간'].map(name => `<th>${name}</th>`).join('');
+            const headHtml = ['일시', '획득 포인트', '레벨', ...roomLevels().map(level => levelLabel(level).replace(' ', '<br>')), '평균 풀이 시간'].map(name => `<th>${name}</th>`).join('');
             if ($('studentModalLogHead').renderedHtml !== headHtml) $('studentModalLogHead').innerHTML = $('studentModalLogHead').renderedHtml = headHtml;
             const logHtml = gameLogsOf(s).map(g => `<tr><td>${g.at ? new Date(g.at).toLocaleString('ko-KR') : '-'}</td><td class="fw-bold text-primary">${g.points}P</td>
-                <td>${g.top ? `<span class="badge bg-success">Lv.${g.top}</span>` : '-'}</td><td>${percentText(g.ok, g.total)} <span class="text-muted">(${g.ok}/${g.total})</span></td>
-                ${g.counts.map(c => `<td>${c.total ? `<span class="fw-bold">${percentText(c.ok, c.total)}</span><br><span class="text-muted">${c.ok}/${c.total}</span>` : '-'}</td>`).join('')}<td>${secondsText(g.seconds)}</td></tr>`).join('') || `<tr><td colspan="${5 + roomLevels().length}" class="text-muted py-3">아직 학습로그가 없습니다.</td></tr>`;
+                <td>${g.top ? `<span class="badge bg-success">Lv.${g.top}</span>` : '-'}</td>
+                ${g.counts.map(c => `<td>${c.total ? `<span class="fw-bold">${percentText(c.ok, c.total)}</span><br><span class="text-muted">${c.ok}/${c.total}</span>` : '-'}</td>`).join('')}<td>${secondsText(g.seconds)}</td></tr>`).join('') || `<tr><td colspan="${4 + roomLevels().length}" class="text-muted py-3">아직 학습로그가 없습니다.</td></tr>`;
             if ($('studentModalLogBody').renderedHtml !== logHtml) $('studentModalLogBody').innerHTML = $('studentModalLogBody').renderedHtml = logHtml;
             const dex = getCollection(adminSettings.topicMode, s.p), box = $('studentModalDex');
             const html = `<div class="fw-bold small mb-1">📖 ${dex.type === 'hero' ? '영웅' : '몬스터'} 도감 ${dex.items.filter(i => i.isFound).length}/${dex.items.length}</div>
@@ -2399,7 +2384,7 @@
                 const grade = achievementOf(s.p);
                 const row = {
                     '학번': safeText(sidByNick[s.nick] || ''), '닉네임': safeText(s.nick),
-                    '종합 성취수준': grade.label, '레벨': s.total ? levelLabel(roomLevels()[reachedLevel(s)]) : '', '보충 레벨': grade.weakNames.join(', '), '최고 획득포인트': s.best || '', '총 획득 포인트': s.points, '정답': s.ok, '오답': s.total - s.ok,
+                    '종합 성취수준': s.total ? grade.label : '', '레벨': s.total ? levelLabel(roomLevels()[reachedLevel(s)]) : '', '보충 레벨': grade.weakNames.join(', '), '최고 획득포인트': s.best || '', '총 획득 포인트': s.points, '정답': s.ok, '오답': s.total - s.ok,
                     '정답률(%)': percent(s.ok, s.total) ?? '', '평균 풀이 시간(초)': averageSeconds(s.p) === null ? '' : Number(averageSeconds(s.p).toFixed(1)), '최단 완주 시간(초)': safeNumber(s.p.bestClearMs) ? Math.round(s.p.bestClearMs / 1000) : '',
                     '최대 콤보': safeNumber(s.p.maxCombo), '승리': safeNumber(s.p.wins), '플레이': safeNumber(s.p.plays), '최고 웨이브': safeNumber(s.p.bestWave)
                 };
