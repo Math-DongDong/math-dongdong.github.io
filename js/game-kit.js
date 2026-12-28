@@ -137,6 +137,59 @@ export function bindStudentIdToggle(checkbox, targets) {
     });
 }
 
+/**
+ * 학번순 정렬 연결 — [학번 표시]를 켜면 보이는 '학번' 제목을 눌러 켜고 끕니다.
+ * ★ 학번을 숨기면 정렬도 풉니다. 학번 없이 학번순으로 두면 줄 순서만으로 닉네임의 주인을 짐작할 수 있습니다.
+ *
+ * @param {HTMLElement} checkbox  학번 표시 토글 체크박스
+ * @param {HTMLElement} wrap      표 또는 표를 감싼 요소 (th·td 의 학번 칸은 .col-studentid)
+ * @param {Function} onChange     정렬이 바뀌면 표를 다시 그리는 함수
+ * @returns {{ apply: Function, sort: Function, drawHead: Function }}
+ *   apply()             표를 원래 순서로 그린 직후 호출 — 정렬이 켜져 있으면 줄 순서만 바꿉니다 (순위 값은 그대로)
+ *   sort(rows, getSid)  줄을 그리기 전에 배열을 정렬해야 하는 표용 (새 배열을 돌려줍니다)
+ *   drawHead()          제목 줄을 스크립트로 다시 그렸다면 그 직후 호출
+ */
+export function bindStudentIdSort(checkbox, wrap, onChange) {
+    let isSorted = false;
+
+    // 학번이 없는 학생은 원래 순서대로 맨 아래에 둡니다.
+    const compareIds = (a, b) => (!a || !b) ? (a ? -1 : b ? 1 : 0) : a.localeCompare(b, 'ko', { numeric: true });
+    const sort = (rows, getSid) => isSorted
+        ? [...rows].sort((a, b) => compareIds(String(getSid(a) || ''), String(getSid(b) || '')))
+        : rows;
+
+    function drawHead() {
+        const th = wrap?.querySelector('th.col-studentid');
+        if (!th) return;
+        if (!th.querySelector('button')) {
+            th.style.cursor = 'pointer';
+            th.innerHTML = '<button type="button" class="btn btn-sm btn-link p-0 border-0 fw-bold text-reset text-decoration-none text-nowrap" style="font-size:inherit;">학번 <i class="bi" aria-hidden="true"></i></button>';
+        }
+        th.setAttribute('aria-sort', isSorted ? 'ascending' : 'none');
+        th.title = isSorted ? '누르면 원래 순서로 돌아갑니다' : '누르면 학번순으로 정렬합니다';
+        th.querySelector('i').className = isSorted ? 'bi bi-sort-numeric-down text-primary' : 'bi bi-arrow-down-up text-muted';
+    }
+
+    function setSorted(value) {
+        if (isSorted === value) return;
+        isSorted = value;
+        drawHead();
+        onChange();
+    }
+
+    function apply() {
+        const tbody = wrap?.querySelector('tbody');
+        if (!isSorted || !tbody) return;
+        const sidOf = (tr) => (tr.querySelector('td.col-studentid')?.textContent.trim() || '').replace(/^-$/, '');
+        tbody.append(...sort([...tbody.rows], sidOf));
+    }
+
+    wrap?.addEventListener('click', (e) => { if (e.target.closest('th.col-studentid')) setSorted(!isSorted); });
+    checkbox?.addEventListener('change', () => { if (!checkbox.checked) setSorted(false); });
+    drawHead();
+    return { apply, sort, drawHead };
+}
+
 const adminRoomOptionRenderers = new WeakMap();
 
 /**

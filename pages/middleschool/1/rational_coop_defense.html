@@ -390,8 +390,8 @@
         } from "../../../js/room-auth.js?v=4.5";
         import {
             rtdbRoom, renderRoomOptions, renderGuestApproval, bindDeleteRoomButton, bindStudentIdToggle,
-            presenceStatus, playStatusCell, buildSidMap, escapeHtml, safeNumber
-        } from "../../../js/game-kit.js?v=4.7";
+            presenceStatus, playStatusCell, buildSidMap, bindStudentIdSort, escapeHtml, safeNumber
+        } from "../../../js/game-kit.js?v=4.8";
         import {
             ref, set, get, update, remove, onValue, serverTimestamp, runTransaction, onDisconnect
         } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-database.js";
@@ -2152,6 +2152,8 @@
 
         $('btn-reset-pin')?.addEventListener('click', () => showPinResetModal());
         bindStudentIdToggle($('toggleStudentId'), [$('admin-players-table')]);
+        // 학번순 정렬 — 학번 제목을 누르면 점수순 ↔ 학번순 (👑는 점수 기준 그대로, 엑셀 요약표는 화면 순서)
+        const studentIdSort = bindStudentIdSort($('toggleStudentId'), $('admin-players-table'), () => renderAdmin());
         bindDeleteRoomButton($('btn-delete-room'), {
             getCode: () => $('admin-room-select')?.value,
             canDelete: (code) => room.canDelete(code),
@@ -2301,9 +2303,9 @@
             }).join('');
 
             // 참가자 표
-            renderPlayerRows(list.map((s, i) => {
+            const playerRows = list.map((s, i) => {
                 const online = presenceStatus(s.p, now).key === 'online', grade = achievementOf(s), wave = waveStatus(s.id, s.p, now);
-                return { id: s.id, cells: [
+                return { id: s.id, sid: sidByNick[s.nick], cells: [
                     escapeHtml(sidByNick[s.nick] || '-'),
                     `${i === 0 && s.points ? '👑 ' : ''}${escapeHtml(s.nick)}`,
                     wave ? `<span class="badge fs-6 ${wave.tone}">${wave.text}</span>` : '-',
@@ -2315,7 +2317,8 @@
                     playStatusCell(s.p, s.p.plays, now),          // 접속 상태 → 끊긴 지 30분이 지나면 플레이 횟수
                     online ? '-' : '<button type="button" class="btn btn-outline-danger btn-sm btn-kick">강퇴</button>'
                 ] };
-            }));
+            });
+            renderPlayerRows(studentIdSort.sort(playerRows, row => row.sid));
             if (openStudent) renderStudentModal();
         }
 
@@ -2331,6 +2334,7 @@
             const headHtml = columns.map(([name, cellClass]) => `<th class="${cellClass.includes('col-studentid') ? 'col-studentid' : ''}">${name}</th>`).join('');
             if (head.renderedHtml !== headHtml) {            // 출제 범위가 다른 방으로 바꾸면 열 수가 달라집니다
                 head.innerHTML = head.renderedHtml = headHtml;
+                studentIdSort.drawHead();
                 tbody.replaceChildren();
             }
             if (!rows.length) {
@@ -2416,7 +2420,7 @@
                 return row;
             });
             const book = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(rows), '협동 디펜스');
+            XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(studentIdSort.sort(rows, row => row['학번'])), '협동 디펜스');
             const logs = list.flatMap(s => gameLogsOf(s).reverse().map((g, i) => ({
                 '학번': safeText(sidByNick[s.nick] || ''), '닉네임': safeText(s.nick), '판': i + 1, '일시': g.at ? new Date(g.at).toLocaleString('ko-KR') : '',
                 '결과': g.result.replace('🏆 ', ''), '점수': g.points, '도달 레벨': g.level, '도달 웨이브': g.wave || '', '정답': g.ok, '오답': g.total - g.ok, '정답률(%)': percent(g.ok, g.total) ?? '',

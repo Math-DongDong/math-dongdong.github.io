@@ -429,7 +429,7 @@
   <script type="module">
     import { db } from "../../../js/firebase-config.js";
     import { renderRoomEntrance, customAlert, showPinResetModal } from "../../../js/room-auth.js?v=4.5";
-    import { firestoreRoom, renderGuestApproval, bindDeleteRoomButton, bindStudentIdToggle, buildSidMap, escapeHtml, safeNumber, startRoomPresence, watchRoomPresence, presenceStatus, presenceNow, playStatusCell } from "../../../js/game-kit.js?v=4.7";
+    import { firestoreRoom, renderGuestApproval, bindDeleteRoomButton, bindStudentIdToggle, buildSidMap, bindStudentIdSort, escapeHtml, safeNumber, startRoomPresence, watchRoomPresence, presenceStatus, presenceNow, playStatusCell } from "../../../js/game-kit.js?v=4.8";
     import { createPlayResume } from "../../../js/play-resume.js";
     import { doc, setDoc, addDoc, getDocs, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
 
@@ -1154,6 +1154,8 @@
     $('btn-reset-pin')?.addEventListener('click', () => showPinResetModal());
     bindDeleteRoomButton($('btn-delete-room'), { getCode: () => currentAdminRoom, canDelete: c => room.canDelete(c), doDelete: c => room.deleteRoom(c), onDone: async () => { $('roomSelect').value = ''; $('roomSelect').dispatchEvent(new Event('change')); } });
     bindStudentIdToggle($('toggleStudentId'), [$('adminTableWrap')]);
+    // 학번순 정렬 — 학번 제목을 누르면 줄 순서만 바꿉니다 (순위 값은 점수 기준 그대로, 엑셀 요약표는 화면 순서)
+    const studentIdSort = bindStudentIdSort($('toggleStudentId'), $('adminTableWrap'), () => render());
 
     const getTier = maxRound => maxRound >= 3 ? { label: '상 (우수)', badge: 'bg-success' } : maxRound === 2 ? { label: '중 (보통)', badge: 'bg-warning text-dark' } : { label: '하 (보충)', badge: 'bg-danger' };
     function openDetail(nick) {
@@ -1338,6 +1340,7 @@
         return `<tr class="row-student" data-nick="${escapeHtml(nick)}" style="cursor:pointer"><td class="fw-bold">${medal}</td><td class="col-studentid fw-bold text-secondary">${sid ? escapeHtml(sid) : '-'}</td><td class="fw-bold">${escapeHtml(nick)}</td><td><span class="badge ${tier.badge} fs-6">${tier.label}</span></td><td class="fw-bold text-primary">${s.best}점</td><td>${s.maxRound}라운드</td>`
           + [v.sss, v.sas, v.asa, v.conn].map(x => `<td>${pc(x)}</td>`).join('') + `${playCell(nick, s.plays)}</tr>`;
       }).join('') + waitingRows;
+      studentIdSort.apply();
     }
 
     /** 저장된 판이 없는데 접속 상태가 살아 있는(30분 이내) 닉네임 */
@@ -1380,7 +1383,7 @@
     }
     $('btn-export-excel').addEventListener('click', () => {
       if (!excelData.length) return customAlert("알림", "다운로드할 데이터가 없습니다.");
-      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(excelData), "평가진단");
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(studentIdSort.sort(excelData, row => row["학번"])), "평가진단");
       const log = buildLogData(); if (log.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(log), "학습로그");
       const selectedRoomLabel = $('roomSelect').selectedOptions[0]?.textContent?.trim() || '';
       const roomMemo = selectedRoomLabel.startsWith(`${currentAdminRoom} | `)
