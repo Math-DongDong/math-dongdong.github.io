@@ -269,7 +269,7 @@
             <div class="g-shop">
                 <span id="my-points">0P</span>
                 <button type="button" class="shop-btn" id="btn-summon">🎲 소환 30</button>
-                <button type="button" class="shop-btn" id="btn-upgrade">⬆️ 강화 50</button>
+                <button type="button" class="shop-btn" id="btn-upgrade">⬆️ 강화 30</button>
                 <button type="button" class="shop-btn" id="btn-meteor">☄️ 메테오 40</button>
             </div>
             <div class="g-question">
@@ -402,13 +402,14 @@
         // #region RULES — 화면·DB 와 무관한 게임 규칙 (여기만 떼어 시험할 수 있습니다)
         // ── 밸런스 값: 수업에서 해 보고 여기만 고치면 됩니다 ──
         const POINTS = { start: 30, fastBonus: 1, fastMs: 3000 };
-        const COST = { summon: 30, upgrade: 50, meteor: 40 };
+        const COST = { summon: 30, upgrade: 30, meteor: 40 };
         const FIELD_LIMIT = 40;            // 이만큼 쌓이면 패배
         const DANGER_COUNT = 28;           // 이때부터 화면이 빨갛게 경고
         const CELL_COUNT = 18;             // 필드 6 × 3칸
-        const UPGRADE_MAX = 10, UPGRADE_STEP = 0.1;
+        const UPGRADE_MAX = 10, UPGRADE_STEP = 0.15;
         const METEOR_RATE = 0.2;           // 현재 HP의 20%
-        const SHIELD_HITS = 2, SHIELD_LEAK = 0.3;   // 실드가 있는 동안 영웅 공격은 30%만 통합니다
+        const SHIELD_HITS = 2, SHIELD_LEAK = 0.1;   // 실드가 있는 동안 영웅 공격은 10%만 통합니다 (메테오 2번으로 깨짐)
+        const ARMOR_LEAK = 0.15;           // 강화를 한 번도 하지 않은 팀의 공격은 마왕의 갑옷에 막혀 15%만 통합니다. 학생이 직접 알아내도록 화면에는 알리지 않습니다
         const GRADE_CHANCE = [0.70, 0.22, 0.07, 0.01];
         const GRADE_DPS = [5, 18, 65, 235];         // 1초 피해. 합성(3명)이 항상 이득이 되도록 3배보다 큽니다
         const WAVE_MS = 45000, BOSS_WAVE_MS = 100000;
@@ -443,7 +444,7 @@
         // point: 정답 포인트. 쉬운 레벨은 적게 줘서, 레벨을 빨리 올릴수록 마왕을 이길 확률이 커집니다 (혼자 할 때 덧셈·뺄셈 Lv.4에 막 도달하면 절반 남짓)
         const LEVELS = [null,
             { name: '정수의 덧셈', short: '덧셈', point: 4 }, { name: '덧셈과 뺄셈', short: '뺄셈', point: 5 },
-            { name: '음수의 덧셈·뺄셈', short: '음수', point: 7 }, { name: '유리수의 덧셈·뺄셈', short: '분수', point: 26 },
+            { name: '음수의 덧셈·뺄셈', short: '음수', point: 9 }, { name: '유리수의 덧셈·뺄셈', short: '분수', point: 26 },
             { name: '정수의 곱셈', short: '정수 곱셈', point: 5 }, { name: '유리수의 곱셈', short: '분수 곱셈', point: 9 },
             { name: '거듭제곱', short: '거듭제곱', point: 10 }, { name: '나눗셈과 역수', short: '나눗셈', point: 16 },
             { name: '곱셈·나눗셈 혼합', short: '곱·나 혼합', point: 20 }, { name: '사칙연산 종합', short: '사칙 종합', point: 24 }];
@@ -620,7 +621,7 @@
                 if (damage <= 0) break;
                 const m = t.monsters[id];
                 if (!m) continue;
-                const rate = m.sh > 0 ? SHIELD_LEAK : 1;
+                const rate = (m.sh > 0 ? SHIELD_LEAK : 1) * (m.b === 2 && !t.upgrade ? ARMOR_LEAK : 1);
                 const hit = Math.min(m.h, damage * rate);
                 m.h = Math.round((m.h - hit) * 10) / 10;
                 damage -= hit / rate;
@@ -1068,9 +1069,9 @@
                 { src: `${ASSETS}/guide/2_points.gif`, alt: '문제를 풀어 포인트를 얻고 문제 레벨이 오르며, 틀리면 힌트가 나오는 모습', title: '2. 계산해서 포인트 모으기',
                   desc: '연속으로 맞히거나 빨리 풀면 포인트를 더 많이 받아요. 틀리면 몬스터가 1마리 더 나옵니다. 분수는 -1/6처럼 기약분수로 입력하세요. 맞힌 개수가 쌓이면 문제 레벨이 올라가요. 새 팀을 만나면 Lv.1부터 다시 시작합니다.' },
                 { src: `${ASSETS}/guide/3_summon.gif`, alt: '역할이 다른 영웅을 소환하고 합성한 뒤 강화하는 모습', title: '3. 영웅 소환과 강화',
-                  desc: '30P로 영웅을 소환하면 자동으로 공격합니다. 같은 영웅 3명이 모이면 더 강한 영웅으로 합쳐져요. ⚔️는 앞의 몬스터부터, 💥는 4마리를 한꺼번에, 🎯는 보스를 더 세게 공격합니다. 50P 강화는 팀 전체의 공격력을 올려요.' },
+                  desc: '30P로 영웅을 소환하면 자동으로 공격합니다. 같은 영웅 3명이 모이면 더 강한 영웅으로 합쳐져요. ⚔️는 앞의 몬스터부터, 💥는 4마리를 한꺼번에, 🎯는 보스를 더 세게 공격합니다. 30P 강화는 팀 전체의 공격력을 15%씩 올립니다.' },
                 { src: `${ASSETS}/guide/4_meteor.gif`, alt: '팀원 세 명이 포인트를 내서 메테오가 떨어지는 모습', title: '4. 합동 메테오',
-                  desc: '팀원이 모두 40P씩 내면 모든 몬스터를 공격합니다. 위쪽 이름표에 ☄️가 있으면 이미 낸 친구예요. 마왕의 실드도 메테오로 깨뜨립니다.' },
+                  desc: '팀원이 모두 40P씩 내면 모든 몬스터를 공격합니다. 위쪽 이름표에 ☄️가 있으면 이미 낸 친구예요. 마왕의 실드는 메테오 2번으로 깨집니다.' },
                 { src: `${ASSETS}/guide/5_win.gif`, alt: '몬스터가 쌓여 위험해졌다가 마왕을 물리쳐 승리하는 모습', title: '5. 승리와 패배',
                   desc: '몬스터가 40마리 쌓이면 패배합니다. 28마리부터는 화면이 빨갛게 변해 위험을 알려요. 마지막 웨이브의 마왕을 시간 안에 잡으면 승리! 문제를 맞히면 몬스터 도감과 칭호가, 총력전에서는 소환한 영웅이 도감에 모여요.' }
             ],
@@ -1697,7 +1698,7 @@
                     if (e.type === 'merge' || grade >= 2) showToast(`${e.type === 'merge' ? '✨ 3명 합성!' : `🎲 ${who}:`} ${GRADE_NAMES[grade]} 영웅 등장!`);
                 } else if (e.type === 'upgrade') {
                     playEffect('upgrade_arrow', center.x, center.y, 56, 900, { from: 'translateY(20px)', to: 'translateY(-16px)' });
-                    showToast(`⬆️ ${who}: 팀 공격력 +${safeNumber(e.n) * 10}%`);
+                    showToast(`⬆️ ${who}: 팀 공격력 +${Math.round(safeNumber(e.n) * UPGRADE_STEP * 100)}%`);
                 } else if (e.type === 'paid') {
                     const waiting = activeMembers(team, serverNow()).filter(n => !team.paid[n]).map(shortName);
                     if (waiting.length) showToast(`☄️ ${who} 준비 완료! ${waiting.includes('나') ? `${waiting.join('·')} 차례` : `${waiting.join('·')} 기다리는 중`}`, 2500);
