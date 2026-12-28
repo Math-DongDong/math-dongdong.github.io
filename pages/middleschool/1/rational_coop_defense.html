@@ -304,8 +304,8 @@
                     <!-- 학급 요약 -->
                     <div class="row g-3 mb-4">
                         <div class="col-md-3"><div class="dash-stat-box h-100 d-flex flex-column justify-content-center text-center">
-                            <div class="small text-muted fw-bold mb-2">학급 평균 정답률</div><div class="fs-2 fw-bold text-primary" id="sum-accuracy">-</div>
-                            <div class="small fw-bold text-danger mt-2" id="sum-weak"></div></div></div>
+                            <div class="small text-muted fw-bold mb-2">학급 평균 획득 포인트</div><div class="fs-2 fw-bold text-success" id="sum-points">-</div>
+                            <div class="small text-muted fw-bold mb-2 mt-4">학급 평균 정답률</div><div class="fs-3 fw-bold text-primary" id="sum-accuracy">-</div></div></div>
                         <div class="col-md-5"><div class="dash-stat-box h-100"><div class="small text-muted fw-bold mb-3">📊 레벨별 평균 정답률</div>
                             <div id="sum-levels" class="d-grid gap-2"></div></div></div>
                         <div class="col-md-4"><div class="dash-stat-box h-100"><div class="small text-muted fw-bold mb-3">⏱️ 평균 풀이 속도 분포</div>
@@ -325,7 +325,7 @@
                             <tbody id="admin-players-tbody"></tbody>
                         </table>
                     </div>
-                    <p class="small text-muted mt-2 mb-0">※ 레벨별 정답률: <span class="text-success fw-bold">초록</span> 스스로 풀 수 있음 (3번 이상 풀어 70% 이상) · <span class="text-danger fw-bold">빨강</span> 보충 필요 (70% 미만) · 회색 3번도 풀지 않음. 맞힌 개수와 판별 기록은 학생을 누르면 볼 수 있습니다. <b>최고 획득포인트</b>(한 판 최고 점수)가 높은 순서입니다.</p>
+                    <p class="small text-muted mt-2 mb-0">※ 레벨별 정답률: <span class="text-success fw-bold">초록</span> 스스로 풀 수 있음 (3번 이상 풀어 70% 이상) · <span class="text-danger fw-bold">빨강</span> 보충 필요 (70% 미만) · 회색 3번도 풀지 않음. 맞힌 개수와 판별 기록은 학생을 누르면 볼 수 있습니다.</p>
                 </div>
                 <p class="text-center text-muted py-5 mb-0" id="admin-empty">방을 선택하거나 새로 만들어주세요.</p>
             </div>
@@ -362,13 +362,14 @@
             <div class="modal-header border-0 pb-0"><h2 class="modal-title h5 fw-bold" id="studentModalTitle"></h2>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button></div>
             <div class="modal-body">
+                <div id="studentModalDex" class="border-bottom mb-3 pb-3"></div>
                 <h3 class="h6 fw-bold mb-2">레벨별 누적 성적</h3>
                 <div id="studentModalLevels" class="row g-2 mb-4"></div>
                 <h3 class="h6 fw-bold mb-2">학습로그</h3>
                 <div class="table-responsive" id="studentModalLog"><table class="table table-hover text-center align-middle text-nowrap small mb-0">
                     <thead class="table-light"><tr id="studentModalLogHead"></tr></thead>
                     <tbody id="studentModalLogBody"></tbody></table></div>
-                <div id="studentModalDex" class="border-top mt-3 pt-3"></div></div>
+                </div>
         </div></div>
     </div>
 
@@ -873,7 +874,6 @@
                 : { label: '하 (보충)', badge: 'bg-danger' };
             return {
                 ...tier, results, reach,
-                reachText: reach ? labelOf(reach - 1) : '',
                 weakNames: counts.map((c, i) => i).filter(i => results[i] === 'weak').map(labelOf)
             };
         }
@@ -2244,7 +2244,7 @@
             const makeLog = (id, { at, ok, total, points, combo, wave, top, counts, result, solveSec, playMs }) => {
                 const isPlaying = !result && adminTeams[id]?.phase === 'playing' && p.currentTeam === id;
                 return {
-                    at, ok, total, points, combo, wave, playMs, counts,      // counts: 레벨 순서대로 { ok, total }
+                    at, ok, total, points, combo, wave, top, playMs, counts,      // counts: 레벨 순서대로 { ok, total }
                     result: result === 'victory' ? '🏆 완주' : result === 'defeat' ? '패배' : isPlaying ? '진행 중' : '중단',
                     level: roomLevels()[top - 1] ? levelLabel(roomLevels()[top - 1]) : '-', seconds: ok ? solveSec : null
                 };
@@ -2261,6 +2261,8 @@
             })));
             return [...logs.values()].sort((a, b) => b.at - a.at);
         }
+        /** 맞힌 개수로 도달한 가장 높은 레벨 (0부터). 학생 화면의 Lv. 표시와 같습니다 */
+        const reachedLevel = (s) => levelProgress(adminSettings.topicMode, s.ok).index;
         const achievementOf = (p) => getAchievement(roomLevels().map(level => ({ level, ...levelCount(p, level) })));
         const adminPlayerList = () => Object.entries(adminPlayers).map(([id, p]) => ({
             id, p, nick: String(p.nickname || id), points: safeNumber(p.earnedPoints),
@@ -2276,13 +2278,13 @@
 
             // 학급 요약
             const tried = list.filter(s => s.total);
+            const scored = list.filter(s => s.best);               // 학생마다 최고 점수로 평균 (원본 두 게임과 같음)
+            $('sum-points').textContent = scored.length ? `${Math.round(scored.reduce((sum, s) => sum + s.best, 0) / scored.length).toLocaleString()}P` : '-';
             $('sum-accuracy').textContent = tried.length ? `${Math.round(tried.reduce((sum, s) => sum + s.ok / s.total * 100, 0) / tried.length)}%` : '-';
             const levels = roomLevels().map(level => list.reduce((acc, s) => {
                 const c = levelCount(s.p, level); acc.ok += c.ok; acc.total += c.total; return acc;
             }, { level, ok: 0, total: 0 }));
             $('sum-levels').innerHTML = levels.map((l, i) => statRow(levelLabel(l.level), percent(l.ok, l.total) ?? 0, l.total ? percentText(l.ok, l.total) : '', l.total ? `${l.ok}/${l.total}` : '-', LEVEL_COLORS[i])).join('');
-            const weak = levels.filter(l => l.total >= 5).sort((a, b) => a.ok / a.total - b.ok / b.total)[0];
-            $('sum-weak').textContent = weak && weak.ok < weak.total ? `가장 어려워하는 레벨: ${levelLabel(weak.level)}` : '';
             const seconds = list.map(s => averageSeconds(s.p)).filter(sec => sec !== null);
             $('sum-speed').innerHTML = SPEEDS.map(([limit, label, color], i) => {
                 const count = seconds.filter(sec => sec <= limit && sec > (SPEEDS[i - 1]?.[0] ?? -1)).length;
@@ -2297,12 +2299,10 @@
                     `${i === 0 && s.points ? '👑 ' : ''}${escapeHtml(s.nick)}`,
                     wave ? `<span class="badge fs-6 ${wave.tone}">${wave.text}</span>` : '-',
                     `<span class="badge fs-6 ${grade.badge}">${grade.label}</span>`,
-                    `<div class="fw-bold">${grade.reachText || '-'}</div>` + (grade.weakNames.length
-                        ? `<div class="small text-danger">보충: ${grade.weakNames[0]}${grade.weakNames.length > 1 ? ` 외 ${grade.weakNames.length - 1}` : ''}</div>` : ''),
+                    s.best ? `${s.best.toLocaleString()}P` : '-',
+                    s.total ? `<span class="badge bg-success">Lv.${reachedLevel(s) + 1}</span>` : '-',
                     ...roomLevels().map((level, i) => levelCell(levelCount(s.p, level), grade.results[i])),
                     secondsText(averageSeconds(s.p)),
-                    s.best ? `${s.best.toLocaleString()}P` : '-',
-                    `${safeNumber(s.p.maxCombo)}`,
                     playStatusCell(s.p, s.p.plays, now),          // 접속 상태 → 끊긴 지 30분이 지나면 플레이 횟수
                     online ? '-' : '<button type="button" class="btn btn-outline-danger btn-sm btn-kick">강퇴</button>'
                 ] };
@@ -2312,8 +2312,8 @@
 
         /** 바뀐 칸만 고칩니다. 표를 통째로 다시 그리면 누르는 순간 [강퇴] 버튼이 사라져 눌리지 않습니다. */
         /** [열 이름, 칸 모양]. 레벨 열은 방의 출제 범위만큼 생깁니다 */
-        const playerColumns = () => [['학번', 'col-studentid fw-bold text-secondary'], ['닉네임', 'fw-bold'], ['웨이브', ''], ['종합 성취수준', ''], ['레벨', ''],
-            ...roomLevels().map(level => [levelLabel(level).replace(' ', '<br>'), '']), ['평균 풀이', ''], ['최고 획득포인트', 'fw-bold text-success'], ['최대 콤보', ''], ['플레이', ''], ['관리', '']];
+        const playerColumns = () => [['학번', 'col-studentid fw-bold text-secondary'], ['닉네임', 'fw-bold'], ['웨이브', ''], ['종합 성취수준', ''], ['최고 획득포인트', 'fw-bold text-success'], ['레벨', ''],
+            ...roomLevels().map(level => [levelLabel(level).replace(' ', '<br>'), '']), ['평균 풀이 시간', ''], ['플레이', ''], ['관리', '']];
         const LEVEL_TEXT = { able: 'text-success', weak: 'text-danger', unknown: 'text-muted' };
         const levelCell = ({ ok, total }, result) => total
             ? `<span class="fw-bold ${LEVEL_TEXT[result]}">${percentText(ok, total)}</span>` : '<span class="text-muted">-</span>';
@@ -2374,12 +2374,11 @@
                     <div class="fs-4 fw-bold">${percentText(c.ok, c.total)}</div><div class="small text-muted">${c.ok}맞 / ${c.total - c.ok}틀</div>
                     ${c.total ? `<span class="badge ${tone} mt-1">${name}</span>` : ''}</div></div>`;
             }).join('');
-            const headHtml = ['일시', '결과', '점수', '도달 레벨', '정답률', ...roomLevels().map(level => levelLabel(level).replace(' ', '<br>')), '평균 풀이', '콤보', '걸린 시간'].map(name => `<th>${name}</th>`).join('');
+            const headHtml = ['일시', '획득 포인트', '레벨', '정답률', ...roomLevels().map(level => levelLabel(level).replace(' ', '<br>')), '평균 풀이 시간'].map(name => `<th>${name}</th>`).join('');
             if ($('studentModalLogHead').renderedHtml !== headHtml) $('studentModalLogHead').innerHTML = $('studentModalLogHead').renderedHtml = headHtml;
-            const logHtml = gameLogsOf(s).map(g => `<tr><td>${g.at ? new Date(g.at).toLocaleString('ko-KR') : '-'}</td><td>${g.result}</td><td class="fw-bold text-primary">${g.points}P</td>
-                <td><span class="badge bg-success">${g.level}</span></td><td>${percentText(g.ok, g.total)} <span class="text-muted">(${g.ok}/${g.total})</span></td>
-                ${g.counts.map(c => `<td>${c.total ? `<span class="fw-bold">${percentText(c.ok, c.total)}</span><br><span class="text-muted">${c.ok}/${c.total}</span>` : '-'}</td>`).join('')}<td>${secondsText(g.seconds)}</td><td>${g.combo}</td>
-                <td>${g.playMs ? timeText(g.playMs) : '-'}</td></tr>`).join('') || `<tr><td colspan="${8 + roomLevels().length}" class="text-muted py-3">아직 학습로그가 없습니다.</td></tr>`;
+            const logHtml = gameLogsOf(s).map(g => `<tr><td>${g.at ? new Date(g.at).toLocaleString('ko-KR') : '-'}</td><td class="fw-bold text-primary">${g.points}P</td>
+                <td>${g.top ? `<span class="badge bg-success">Lv.${g.top}</span>` : '-'}</td><td>${percentText(g.ok, g.total)} <span class="text-muted">(${g.ok}/${g.total})</span></td>
+                ${g.counts.map(c => `<td>${c.total ? `<span class="fw-bold">${percentText(c.ok, c.total)}</span><br><span class="text-muted">${c.ok}/${c.total}</span>` : '-'}</td>`).join('')}<td>${secondsText(g.seconds)}</td></tr>`).join('') || `<tr><td colspan="${5 + roomLevels().length}" class="text-muted py-3">아직 학습로그가 없습니다.</td></tr>`;
             if ($('studentModalLogBody').renderedHtml !== logHtml) $('studentModalLogBody').innerHTML = $('studentModalLogBody').renderedHtml = logHtml;
             const dex = getCollection(adminSettings.topicMode, s.p), box = $('studentModalDex');
             const html = `<div class="fw-bold small mb-1">📖 ${dex.type === 'hero' ? '영웅' : '몬스터'} 도감 ${dex.items.filter(i => i.isFound).length}/${dex.items.length}</div>
@@ -2400,7 +2399,7 @@
                 const grade = achievementOf(s.p);
                 const row = {
                     '학번': safeText(sidByNick[s.nick] || ''), '닉네임': safeText(s.nick),
-                    '종합 성취수준': grade.label, '레벨': grade.reachText, '보충 레벨': grade.weakNames.join(', '), '최고 획득포인트': s.best || '', '총 획득 포인트': s.points, '정답': s.ok, '오답': s.total - s.ok,
+                    '종합 성취수준': grade.label, '레벨': s.total ? levelLabel(roomLevels()[reachedLevel(s)]) : '', '보충 레벨': grade.weakNames.join(', '), '최고 획득포인트': s.best || '', '총 획득 포인트': s.points, '정답': s.ok, '오답': s.total - s.ok,
                     '정답률(%)': percent(s.ok, s.total) ?? '', '평균 풀이 시간(초)': averageSeconds(s.p) === null ? '' : Number(averageSeconds(s.p).toFixed(1)), '최단 완주 시간(초)': safeNumber(s.p.bestClearMs) ? Math.round(s.p.bestClearMs / 1000) : '',
                     '최대 콤보': safeNumber(s.p.maxCombo), '승리': safeNumber(s.p.wins), '플레이': safeNumber(s.p.plays), '최고 웨이브': safeNumber(s.p.bestWave)
                 };
