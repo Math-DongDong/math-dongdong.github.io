@@ -839,7 +839,7 @@
             }
             return { level, html, answer, hint, isTrap };
         }
-        // ── 학생별 문제 레벨 ── 웨이브와 상관없이 본인이 이 방에서 맞힌 개수로 오릅니다 (원본: 덧셈·뺄셈 10개, 곱셈·나눗셈 7개마다)
+        // ── 학생별 문제 레벨 ── 웨이브와 상관없이 본인이 이번 판에서 맞힌 개수로 오르고, 새 팀을 만나면 Lv.1부터 시작합니다 (원본: 덧셈·뺄셈 10개, 곱셈·나눗셈 7개마다)
         const levelNeed = (level) => level <= 4 ? 10 : 7;
         /** @returns {{ index, level, count, need }} index 는 0부터, count/need 는 이 레벨에서 맞힌 수와 다음 레벨까지 필요한 수 (마지막 레벨은 need 0) */
         function levelProgress(topicMode, solved) {
@@ -863,10 +863,10 @@
         }
         /**
          * 하: 앞쪽 절반 레벨 (덧셈·뺄셈 Lv.1~2) / 중: 뒤쪽 절반 레벨 / 상: 마지막 레벨에 도달해 그 레벨 문제를 4개 이상 맞힘
-         * counts: [{ level, ok, total }] 쉬운 레벨부터, solved: 맞힌 개수의 합
+         * counts: [{ level, ok, total }] 쉬운 레벨부터 (여러 판의 합), reached: 가장 높이 도달한 레벨 (1부터)
          */
-        function getAchievement(topicMode, solved, counts) {
-            const results = counts.map(judgeLevel), reached = levelProgress(topicMode, solved).index + 1;
+        function getAchievement(reached, counts) {
+            const results = counts.map(judgeLevel);
             const isTop = reached === counts.length && counts[counts.length - 1].ok >= TOP_LEVEL_NEED;
             const tier = isTop ? { label: '상 (우수)', badge: 'bg-success' }
                 : reached > counts.length / 2 ? { label: '중 (보통)', badge: 'bg-warning text-dark' }
@@ -875,9 +875,9 @@
         }
 
         // ── 도감과 칭호 ── 덧셈·뺄셈, 곱셈·나눗셈은 몬스터(정답 수), 총력전은 영웅(직접 소환·합성)
-        // 정답 수 [도감 등록, 은 칭호, 금 칭호]. 지나간 레벨은 복습으로만 나오므로, 보통 학생이 은은 약 3판, 금은 약 6판에 얻도록 모의 실험으로 맞췄습니다.
-        const DEX_NEED = { 1: [5, 18, 24], 2: [3, 10, 16], 3: [3, 9, 14], 4: [2, 10, 30],
-            5: [5, 14, 18], 6: [2, 8, 12], 7: [2, 7, 10], 8: [1, 6, 9], 9: [1, 5, 8] };
+        // 정답 수 [도감 등록, 은 칭호, 금 칭호]. 매 판 Lv.1부터 풀 때 보통 학생이 은은 약 3판, 금은 약 6판에 얻도록 모의 실험으로 맞췄습니다 (보통 학생이 못 가는 레벨은 빠른 학생 기준).
+        const DEX_NEED = { 1: [5, 40, 85], 2: [3, 20, 40], 3: [3, 8, 16], 4: [1, 5, 10],
+            5: [5, 30, 65], 6: [2, 15, 30], 7: [2, 9, 19], 8: [1, 3, 8], 9: [1, 2, 3] };
         const DEX_WINS = [1, 3, 10];       // 마왕만 팀이 이긴 횟수
         // 문제 단계 → 몬스터와 칭호 [은, 금]
         const MONSTER_DEX = {
@@ -1015,8 +1015,9 @@
             const inGame = id === 'game-section';
             $(id).style.display = inGame ? 'grid' : 'block';
             document.body.classList.toggle('in-game', inGame);
+            window.scrollTo(0, 0);                   // 앞 화면에서 내려 둔 위치가 남아 위쪽이 잘리지 않게
             document.documentElement.classList.toggle('in-game', inGame);
-            window.GameScreen?.setPlaying(inGame);   // 게임 중 네비바 숨김 (navbar.js)
+            window.GameScreen?.setPlaying(inGame);   // 게임 중 네비바 숨김 · 대기실에서는 표시: 풀린 전체화면을 다시 켤 버튼 (navbar.js)
         }
         const timeText = (ms) => { const sec = Math.round(ms / 1000); return sec < 60 ? `${sec}초` : `${Math.floor(sec / 60)}분 ${sec % 60}초`; };
         const roomPath = (path) => ref(db, `rooms/${currentRoom}/${path}`);
@@ -1065,7 +1066,7 @@
                 { src: `${ASSETS}/guide/1_match.gif`, alt: '팀원을 찾아 세 명이 한 팀이 되는 모습', title: '1. 팀 찾기',
                   desc: '방에 들어오면 자동으로 3명이 한 팀이 됩니다. 30초 동안 3명이 모이지 않으면 2명이 시작해요. 화면을 켠 채로 기다리세요.' },
                 { src: `${ASSETS}/guide/2_points.gif`, alt: '문제를 풀어 포인트를 얻고 문제 레벨이 오르며, 틀리면 힌트가 나오는 모습', title: '2. 계산해서 포인트 모으기',
-                  desc: '연속으로 맞히거나 빨리 풀면 포인트를 더 많이 받아요. 틀리면 몬스터가 1마리 더 나옵니다. 분수는 -1/6처럼 기약분수로 입력하세요. 맞힌 개수가 쌓이면 문제 레벨이 올라가고, 다음 판에도 이어집니다.' },
+                  desc: '연속으로 맞히거나 빨리 풀면 포인트를 더 많이 받아요. 틀리면 몬스터가 1마리 더 나옵니다. 분수는 -1/6처럼 기약분수로 입력하세요. 맞힌 개수가 쌓이면 문제 레벨이 올라가요. 새 팀을 만나면 Lv.1부터 다시 시작합니다.' },
                 { src: `${ASSETS}/guide/3_summon.gif`, alt: '역할이 다른 영웅을 소환하고 합성한 뒤 강화하는 모습', title: '3. 영웅 소환과 강화',
                   desc: '30P로 영웅을 소환하면 자동으로 공격합니다. 같은 영웅 3명이 모이면 더 강한 영웅으로 합쳐져요. ⚔️는 앞의 몬스터부터, 💥는 4마리를 한꺼번에, 🎯는 보스를 더 세게 공격합니다. 50P 강화는 팀 전체의 공격력을 올려요.' },
                 { src: `${ASSETS}/guide/4_meteor.gif`, alt: '팀원 세 명이 포인트를 내서 메테오가 떨어지는 모습', title: '4. 합동 메테오',
@@ -1718,14 +1719,13 @@
         }
 
         // ── 문제와 입력 ──
-        const mySolved = () => safeNumber(myRecord?.solved);        // 이 방에서 지금까지 맞힌 개수 (이번 판 포함)
-        const myLevel = () => levelProgress(roomSettings.topicMode, mySolved());
+        const myLevel = () => levelProgress(roomSettings.topicMode, run.o);      // 이번 판에서 맞힌 개수로
         function renderLevelBadge() {
             const { index, count, need } = myLevel();
             $('level-badge').textContent = `Lv.${index + 1}${need ? ` ${count}/${need}` : ''}`;
         }
         function nextQuestion() {
-            question = makeQuestion(pickLevel(team.topicMode, mySolved()));
+            question = makeQuestion(pickLevel(team.topicMode, run.o));
             renderLevelBadge();
             typed = ''; wrongCount = 0; isLocked = false; questionAt = Date.now();
             $('question-box').innerHTML = `${question.html} = ?`;
@@ -1804,14 +1804,14 @@
             const saved = savedRecord?.games?.[teamId], local = readLocalRun();
             run = saved ? { ...blank, ...structuredClone(saved) } : blank;                       // 새로고침: 중간저장에서 이어 가고
             if (local?.id === teamId && local.o + local.x >= run.o + run.x) run = { ...blank, ...local };   // 기기에 더 최근 것이 있으면 그것부터
-            run.top = levelProgress(roomSettings.topicMode, safeNumber(withRun(savedRecord)?.solved)).index + 1;
+            run.top = myLevel().index + 1;
             writeLocalRun();
         }
         function countAnswer(level, key) {
+            const before = myLevel().index;
             run[key] += 1;
             const row = run.lv[`L${level}`] = run.lv[`L${level}`] || { o: 0, x: 0 };
             row[key] += 1;
-            const before = myLevel().index;
             onMyRecord(withRun(savedRecord));                  // 도감·칭호 알림은 저장을 기다리지 않습니다
             const now = myLevel();
             run.top = now.index + 1;
@@ -1832,6 +1832,7 @@
             p.earnedPoints = safeNumber(p.earnedPoints) + added(played.pt, saved.pt);
             p.solveMs = safeNumber(p.solveMs) + added(played.ms, saved.ms);
             p.maxCombo = Math.max(safeNumber(p.maxCombo), played.c);
+            p.topLevel = Math.max(safeNumber(p.topLevel), safeNumber(played.top));      // 여러 판 중 가장 높이 도달한 레벨
             Object.entries(played.lv).forEach(([level, row]) => {
                 const before = saved.lv?.[level], mine = p.levels[level] || {};
                 p.levels[level] = { o: safeNumber(mine.o) + added(row.o, before?.o), x: safeNumber(mine.x) + added(row.x, before?.x) };
@@ -2266,13 +2267,16 @@
             })));
             return [...logs.values()].sort((a, b) => b.at - a.at);
         }
-        /** 맞힌 개수로 도달한 가장 높은 레벨 (0부터). 학생 화면의 Lv. 표시와 같습니다 */
-        const reachedLevel = (s) => levelProgress(adminSettings.topicMode, s.ok).index;
-        const achievementOf = (p) => getAchievement(adminSettings.topicMode, safeNumber(p.solved), roomLevels().map(level => ({ level, ...levelCount(p, level) })));
+        const achievementOf = (s) => getAchievement(s.top, roomLevels().map(level => ({ level, ...levelCount(s.p, level) })));
+        /** 여러 판 중 가장 높은 점수(best)와 가장 높이 도달한 레벨(top) */
+        function bestOf(s) {
+            const logs = gameLogsOf(s);
+            return { best: Math.max(0, ...logs.map(g => g.points)), top: Math.min(roomLevels().length, Math.max(1, safeNumber(s.p.topLevel), ...logs.map(g => g.top))) };
+        }
         const adminPlayerList = () => Object.entries(adminPlayers).map(([id, p]) => ({
             id, p, nick: String(p.nickname || id), points: safeNumber(p.earnedPoints),
             ok: safeNumber(p.solved), total: safeNumber(p.solved) + safeNumber(p.wrong)
-        })).map(s => ({ ...s, best: Math.max(0, ...gameLogsOf(s).map(g => g.points)) }))      // 한 판 최고 점수
+        })).map(s => ({ ...s, ...bestOf(s) }))
             .sort((a, b) => b.best - a.best || b.points - a.points || safeNumber(a.p.joinedAt) - safeNumber(b.p.joinedAt));
 
         function renderAdmin() {
@@ -2298,14 +2302,14 @@
 
             // 참가자 표
             renderPlayerRows(list.map((s, i) => {
-                const online = presenceStatus(s.p, now).key === 'online', grade = achievementOf(s.p), wave = waveStatus(s.id, s.p, now);
+                const online = presenceStatus(s.p, now).key === 'online', grade = achievementOf(s), wave = waveStatus(s.id, s.p, now);
                 return { id: s.id, cells: [
                     escapeHtml(sidByNick[s.nick] || '-'),
                     `${i === 0 && s.points ? '👑 ' : ''}${escapeHtml(s.nick)}`,
                     wave ? `<span class="badge fs-6 ${wave.tone}">${wave.text}</span>` : '-',
                     s.total ? `<span class="badge fs-6 ${grade.badge}">${grade.label}</span>` : '-',
                     s.best ? `${s.best.toLocaleString()}P` : '-',
-                    s.total ? `<span class="badge bg-success">Lv.${reachedLevel(s) + 1}</span>` : '-',
+                    s.total ? `<span class="badge bg-success">Lv.${s.top}</span>` : '-',
                     ...roomLevels().map(level => levelCell(levelCount(s.p, level))),
                     secondsText(averageSeconds(s.p)),
                     playStatusCell(s.p, s.p.plays, now),          // 접속 상태 → 끊긴 지 30분이 지나면 플레이 횟수
@@ -2398,10 +2402,10 @@
             // 닉네임이 =, +, -, @ 로 시작하면 엑셀이 수식으로 읽지 않게 합니다
             const safeText = (v) => /^[=+\-@]/.test(v) ? `'${v}` : v;
             const rows = list.map(s => {
-                const grade = achievementOf(s.p);
+                const grade = achievementOf(s);
                 const row = {
                     '학번': safeText(sidByNick[s.nick] || ''), '닉네임': safeText(s.nick),
-                    '종합 성취수준': s.total ? grade.label : '', '레벨': s.total ? levelLabel(roomLevels()[reachedLevel(s)]) : '', '보충 레벨': grade.weakNames.join(', '), '최고 획득포인트': s.best || '', '총 획득 포인트': s.points, '정답': s.ok, '오답': s.total - s.ok,
+                    '종합 성취수준': s.total ? grade.label : '', '레벨': s.total ? levelLabel(roomLevels()[s.top - 1]) : '', '보충 레벨': grade.weakNames.join(', '), '최고 획득포인트': s.best || '', '총 획득 포인트': s.points, '정답': s.ok, '오답': s.total - s.ok,
                     '정답률(%)': percent(s.ok, s.total) ?? '', '평균 풀이 시간(초)': averageSeconds(s.p) === null ? '' : Number(averageSeconds(s.p).toFixed(1)), '최단 완주 시간(초)': safeNumber(s.p.bestClearMs) ? Math.round(s.p.bestClearMs / 1000) : '',
                     '최대 콤보': safeNumber(s.p.maxCombo), '승리': safeNumber(s.p.wins), '플레이': safeNumber(s.p.plays), '최고 웨이브': safeNumber(s.p.bestWave)
                 };
