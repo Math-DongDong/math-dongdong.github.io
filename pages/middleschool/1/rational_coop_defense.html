@@ -325,7 +325,6 @@
                             <tbody id="admin-players-tbody"></tbody>
                         </table>
                     </div>
-                    <p class="small text-muted mt-2 mb-0">※ 레벨별 정답률: <span class="text-success fw-bold">초록</span> 스스로 풀 수 있음 (3번 이상 풀어 70% 이상) · <span class="text-danger fw-bold">빨강</span> 보충 필요 (70% 미만) · 회색 3번도 풀지 않음. 맞힌 개수와 판별 기록은 학생을 누르면 볼 수 있습니다.</p>
                 </div>
                 <p class="text-center text-muted py-5 mb-0" id="admin-empty">방을 선택하거나 새로 만들어주세요.</p>
             </div>
@@ -393,10 +392,9 @@
         // #region RULES — 화면·DB 와 무관한 게임 규칙 (여기만 떼어 시험할 수 있습니다)
         // ── 밸런스 값: 수업에서 해 보고 여기만 고치면 됩니다 ──
         const POINTS = { start: 30, fastBonus: 5, fastMs: 3000 };
-        const COST = { summon: 30, upgrade: 50, meteor: 40, sweep: 60 };
+        const COST = { summon: 30, upgrade: 50, meteor: 40 };
         const FIELD_LIMIT = 40;            // 이만큼 쌓이면 패배
-        const DANGER_COUNT = 28;           // 이때부터 [긴급 제거]가 열림
-        const SWEEP_COUNT = 3;
+        const DANGER_COUNT = 28;           // 이때부터 화면이 빨갛게 경고
         const CELL_COUNT = 18;             // 필드 6 × 3칸
         const UPGRADE_MAX = 10, UPGRADE_STEP = 0.1;
         const METEOR_RATE = 0.2;           // 현재 HP의 20%
@@ -580,14 +578,6 @@
             if (!isMember(t, nick) || t.upgrade >= UPGRADE_MAX || !spend(t, nick, COST.upgrade)) return;
             t.upgrade += 1;
             pushEvent(t, 'upgrade', { by: nick, n: t.upgrade });
-            return t;
-        }
-        function applySweep(t, nick) {
-            if (!isMember(t, nick) || monsterCount(t) < DANGER_COUNT) return;
-            const targets = monstersInOrder(t).filter(id => !t.monsters[id].b).slice(0, SWEEP_COUNT);
-            if (!targets.length || !spend(t, nick, COST.sweep)) return;
-            targets.forEach(id => { delete t.monsters[id]; });
-            pushEvent(t, 'sweep', { by: nick });
             return t;
         }
         function applyMeteorPay(t, nick, now) {
@@ -848,7 +838,7 @@
 
         // ── 성취수준 ── 본인이 맞힌 문제로만 판정합니다 (팀 승패·웨이브는 쓰지 않음)
         const TOP_LEVEL_NEED = 4;                        // 마지막 레벨의 문제를 이만큼 맞히면 상
-        const MASTERY = { minTried: 3, rate: 0.7 };      // 레벨별 정답률의 색: 3번 이상 풀어 70% 이상이면 가능
+        const MASTERY = { minTried: 3, rate: 0.7 };      // 엑셀의 '보충 레벨': 3번 이상 풀어 70% 미만
         function judgeLevel({ ok, total }) {
             if (total < MASTERY.minTried) return 'unknown';
             return ok / total >= MASTERY.rate ? 'able' : 'weak';
@@ -863,7 +853,7 @@
             const tier = isTop ? { label: '상 (우수)', badge: 'bg-success' }
                 : reached > counts.length / 2 ? { label: '중 (보통)', badge: 'bg-warning text-dark' }
                 : { label: '하 (보충)', badge: 'bg-danger' };
-            return { ...tier, results, weakNames: counts.map((c, i) => i).filter(i => results[i] === 'weak').map(i => `Lv.${i + 1} ${LEVELS[counts[i].level].short}`) };
+            return { ...tier, weakNames: counts.map((c, i) => i).filter(i => results[i] === 'weak').map(i => `Lv.${i + 1} ${LEVELS[counts[i].level].short}`) };
         }
 
         // ── 도감과 칭호 ── 덧셈·뺄셈, 곱셈·나눗셈은 몬스터(정답 수), 총력전은 영웅(직접 소환·합성)
@@ -1055,14 +1045,14 @@
             guideSlides: [
                 { src: `${ASSETS}/guide/1_match.gif`, alt: '팀원을 찾아 세 명이 한 팀이 되는 모습', title: '1. 팀 찾기',
                   desc: '방에 들어오면 자동으로 3명이 한 팀이 됩니다. 30초 동안 3명이 모이지 않으면 2명이 시작해요. 화면을 켠 채로 기다리세요.' },
-                { src: `${ASSETS}/guide/2_points.gif`, alt: '문제를 풀어 포인트를 얻고, 틀리면 힌트가 나오는 모습', title: '2. 계산해서 포인트 모으기',
+                { src: `${ASSETS}/guide/2_points.gif`, alt: '문제를 풀어 포인트를 얻고 문제 레벨이 오르며, 틀리면 힌트가 나오는 모습', title: '2. 계산해서 포인트 모으기',
                   desc: '연속으로 맞히거나 빨리 풀면 포인트를 더 많이 받아요. 틀리면 몬스터가 1마리 더 나옵니다. 분수는 -1/6처럼 기약분수로 입력하세요. 맞힌 개수가 쌓이면 문제 레벨이 올라가고, 다음 판에도 이어집니다.' },
-                { src: `${ASSETS}/guide/3_summon.gif`, alt: '영웅을 소환하고 합성한 뒤 강화하는 모습', title: '3. 영웅 소환과 강화',
+                { src: `${ASSETS}/guide/3_summon.gif`, alt: '역할이 다른 영웅을 소환하고 합성한 뒤 강화하는 모습', title: '3. 영웅 소환과 강화',
                   desc: '30P로 영웅을 소환하면 자동으로 공격합니다. 같은 영웅 3명이 모이면 더 강한 영웅으로 합쳐져요. ⚔️는 앞의 몬스터부터, 💥는 4마리를 한꺼번에, 🎯는 보스를 더 세게 공격합니다. 50P 강화는 팀 전체의 공격력을 올려요.' },
                 { src: `${ASSETS}/guide/4_meteor.gif`, alt: '팀원 세 명이 포인트를 내서 메테오가 떨어지는 모습', title: '4. 합동 메테오',
                   desc: '팀원이 모두 40P씩 내면 모든 몬스터를 공격합니다. 위쪽 이름표에 ☄️가 있으면 이미 낸 친구예요. 마왕의 실드도 메테오로 깨뜨립니다.' },
-                { src: `${ASSETS}/guide/5_win.gif`, alt: '몬스터를 긴급 제거하고 마왕을 물리쳐 승리하는 모습', title: '5. 승리와 패배',
-                  desc: '몬스터가 40마리 쌓이면 패배합니다. 28마리부터는 60P로 3마리를 긴급 제거할 수 있어요. 마지막 웨이브의 마왕을 시간 안에 잡으면 승리! 문제를 맞히면 몬스터 도감과 칭호가, 총력전에서는 소환한 영웅이 도감에 모여요.' }
+                { src: `${ASSETS}/guide/5_win.gif`, alt: '몬스터가 쌓여 위험해졌다가 마왕을 물리쳐 승리하는 모습', title: '5. 승리와 패배',
+                  desc: '몬스터가 40마리 쌓이면 패배합니다. 28마리부터는 화면이 빨갛게 변해 위험을 알려요. 마지막 웨이브의 마왕을 시간 안에 잡으면 승리! 문제를 맞히면 몬스터 도감과 칭호가, 총력전에서는 소환한 영웅이 도감에 모여요.' }
             ],
 
             // 방 존재 확인은 RTDB의 status 한 칸, 모드 판정은 Firestore 방 문서
@@ -1474,12 +1464,12 @@
                 cell.innerHTML = h && heroImage(h) ? `<img src="${heroImage(h)}" alt="">` : '';
             }
 
-            renderShop(active, paidCount, isDanger);
+            renderShop(active, paidCount);
             syncMonsters(before);
             playNewEvents();
         }
 
-        function renderShop(active, paidCount, isDanger) {
+        function renderShop(active, paidCount) {
             const points = safeNumber(team.points[currentUser]);
             const isFull = Object.keys(team.heroes).length >= CELL_COUNT;
             const canAct = !isSpending;
@@ -1491,8 +1481,8 @@
 
             const upgrade = $('btn-upgrade');
             const isMax = team.upgrade >= UPGRADE_MAX;
-            upgrade.textContent = isDanger ? `🧹 제거 ${COST.sweep}` : isMax ? '강화 완료' : `⬆️ 강화 ${COST.upgrade}`;
-            upgrade.disabled = !canAct || (isDanger ? points < COST.sweep : isMax || points < COST.upgrade);
+            upgrade.textContent = isMax ? '강화 완료' : `⬆️ 강화 ${COST.upgrade}`;
+            upgrade.disabled = !canAct || isMax || points < COST.upgrade;
 
             const meteor = $('btn-meteor');
             const isPaid = !!team.paid[currentUser];
@@ -1687,9 +1677,6 @@
                 } else if (e.type === 'upgrade') {
                     playEffect('upgrade_arrow', center.x, center.y, 56, 900, { from: 'translateY(20px)', to: 'translateY(-16px)' });
                     showToast(`⬆️ ${who}: 팀 공격력 +${safeNumber(e.n) * 10}%`);
-                } else if (e.type === 'sweep') {
-                    playEffect('sweep_wind', center.x, center.y, 110, 800, { from: 'translateX(-60px)', to: 'translateX(60px)' });
-                    showToast(`🧹 ${who}: 몬스터 ${SWEEP_COUNT}마리 제거!`);
                 } else if (e.type === 'paid') {
                     const waiting = activeMembers(team, serverNow()).filter(n => !team.paid[n]).map(shortName);
                     if (waiting.length) showToast(`☄️ ${who} 준비 완료! ${waiting.includes('나') ? `${waiting.join('·')} 차례` : `${waiting.join('·')} 기다리는 중`}`, 2500);
@@ -1922,8 +1909,7 @@
             changePlayer(p => { p.heroDex = p.heroDex || {}; gained.forEach(k => { p.heroDex[k] = true; }); });
         });
         $('btn-upgrade').addEventListener('click', () => {
-            const isSweep = monsterCount(team) >= DANGER_COUNT;      // 누른 순간에 보이던 버튼대로
-            spendWith(t => isSweep ? applySweep(t, currentUser) : applyUpgrade(t, currentUser));
+            spendWith(t => applyUpgrade(t, currentUser));
         });
         $('btn-meteor').addEventListener('click', () => spendWith(t => applyMeteorPay(t, currentUser, serverNow())));
 
@@ -2288,7 +2274,7 @@
                     s.total ? `<span class="badge fs-6 ${grade.badge}">${grade.label}</span>` : '-',
                     s.best ? `${s.best.toLocaleString()}P` : '-',
                     s.total ? `<span class="badge bg-success">Lv.${reachedLevel(s) + 1}</span>` : '-',
-                    ...roomLevels().map((level, i) => levelCell(levelCount(s.p, level), grade.results[i])),
+                    ...roomLevels().map(level => levelCell(levelCount(s.p, level))),
                     secondsText(averageSeconds(s.p)),
                     playStatusCell(s.p, s.p.plays, now),          // 접속 상태 → 끊긴 지 30분이 지나면 플레이 횟수
                     online ? '-' : '<button type="button" class="btn btn-outline-danger btn-sm btn-kick">강퇴</button>'
@@ -2301,9 +2287,8 @@
         /** [열 이름, 칸 모양]. 레벨 열은 방의 출제 범위만큼 생깁니다 */
         const playerColumns = () => [['학번', 'col-studentid fw-bold text-secondary'], ['닉네임', 'fw-bold'], ['웨이브', ''], ['종합 성취수준', ''], ['최고 획득포인트', 'fw-bold text-success'], ['레벨', ''],
             ...roomLevels().map(level => [levelLabel(level).replace(' ', '<br>'), '']), ['평균 풀이 시간', ''], ['플레이', ''], ['관리', '']];
-        const LEVEL_TEXT = { able: 'text-success', weak: 'text-danger', unknown: 'text-muted' };
-        const levelCell = ({ ok, total }, result) => total
-            ? `<span class="fw-bold ${LEVEL_TEXT[result]}">${percentText(ok, total)}</span>` : '<span class="text-muted">-</span>';
+        /** 아직 한 문제도 풀지 않은 레벨은 0%가 아니라 - 입니다 */
+        const levelCell = ({ ok, total }) => total ? `<b>${percentText(ok, total)}</b>` : '<span class="text-muted">-</span>';
         function renderPlayerRows(rows) {
             const tbody = $('admin-players-tbody'), columns = playerColumns(), head = $('admin-players-head');
             if (tbody.matches(':active')) { queueAdminRender(); return; }   // 누르는 동안 고치면 버튼이 밀려 눌리지 않습니다
