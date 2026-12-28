@@ -321,7 +321,7 @@
                             <tbody id="admin-players-tbody"></tbody>
                         </table>
                     </div>
-                    <p class="small text-muted mt-2 mb-3">※ 획득 포인트가 많은 순서입니다. 포인트가 같으면 먼저 들어온 학생이 위에 나옵니다. <b>완주 시간</b>은 마왕까지 모두 막아 이긴 판 중 가장 빠른 기록입니다.</p>
+                    <p class="small text-muted mt-2 mb-3">※ 획득 포인트가 많은 순서입니다. 포인트가 같으면 먼저 들어온 학생이 위에 나옵니다. <b>완주 시간</b>은 마왕까지 모두 막아 이긴 판 중 가장 빠른 기록입니다. 정답·레벨·포인트는 웨이브가 바뀔 때와 판이 끝날 때 새로 고쳐집니다.</p>
 
                     <!-- 성취수준 설명 -->
                     <div class="dash-stat-box" id="achievement-guide"></div>
@@ -920,7 +920,7 @@
         const WRONG_LOCK_MS = 1500;
         const WRONG_LIMIT = 3;             // 같은 문제를 이만큼 틀리면 정답을 보여 주고 넘어감
         const SOLVE_LIMIT_MS = 120000;     // 자리를 비운 시간이 평균 풀이 시간을 망치지 않게 한 문제에 이만큼까지만 셉니다
-        const LOG_LIMIT = 40;              // 학생마다 남기는 학습로그 판 수
+        const LOG_LIMIT = 40;              // Firestore로 아직 옮기지 못한 학습로그를 학생 칸에 두는 한도
         const LOOP_MS = 26000;             // 몬스터가 길을 한 바퀴 도는 시간
         const MAX_SHOTS = 12;              // 동시에 띄우는 발사체 수
         const OWNER_COLORS = ['#2f6fdb', '#c2561c', '#8a45c4'];
@@ -935,9 +935,11 @@
         function guestsRef(code) { return collection(fsdb, FS_COLL, code, "guests"); }
         function nicknamesRef(code) { return collection(fsdb, FS_COLL, code, "nicknames"); }
 
+        function recordsRef(code) { return collection(fsdb, FS_COLL, code, "records"); }     // 끝난 판의 학습로그. 공개 읽기라 학번을 넣지 않습니다
+
         const room = rtdbRoom(db, {
             roomsPath: 'rooms', indexPath: 'room_index',
-            linked: [{ fs: FS_COLL, subs: ['students', 'nicknames', 'guests'] }]
+            linked: [{ fs: FS_COLL, subs: ['students', 'nicknames', 'guests', 'records'] }]
         });
 
         // =====================================================================
@@ -951,8 +953,9 @@
         let waitersCache = {}, isMatching = false, lastTeammates = [];
         let currentTeamId = null, team = null, lastEventSeq = 0, isTicking = false, isSpending = false;
         let question = null, typed = '', combo = 0, wrongCount = 0, questionAt = 0, isLocked = false;
-        let gameStats = { solved: 0, wrong: 0, maxCombo: 0 };
-        let myRecord = null, knownIds = null, idsAtStart = null;   // 내 기록, 알고 있는 도감·칭호, 이번 판 시작 때의 도감·칭호
+        let run = null;                    // 이번 판에 내가 푼 것. 웨이브가 바뀔 때와 판이 끝날 때만 DB에 저장합니다
+        let savedRecord = null;            // DB에 저장된 내 기록 (run 은 빠져 있음)
+        let myRecord = null, knownIds = null, idsAtStart = null;   // 내 기록(run 포함), 알고 있는 도감·칭호, 이번 판 시작 때의 도감·칭호
 
         function $(id) { return document.getElementById(id); }
         const serverNow = () => Date.now() + serverOffset;
@@ -1092,7 +1095,7 @@
 
                 currentRoom = code;
                 currentUser = nickname;
-                myRecord = knownIds = idsAtStart = null;
+                run = savedRecord = myRecord = knownIds = idsAtStart = null;
 
                 // ★ 학번은 Firestore students 문서에만 둡니다 (RTDB는 학생도 읽습니다).
                 if (authInfo?.studentId) {
@@ -1108,7 +1111,7 @@
                 $('waiting-nickname').textContent = nickname;
 
                 await subscribeRoom();
-                subscribeSession();                    // 도감은 출제 범위(settings)를 알아야 계산할 수 있습니다
+                await subscribeSession();              // 도감은 출제 범위(settings)를 알아야 계산할 수 있습니다
                 await startHeartbeat();
 
                 // 새로고침·끊김으로 나갔던 학생은 하던 팀으로 돌아갑니다 (새 학생의 중간 합류는 없습니다)
@@ -1121,6 +1124,7 @@
                         return;
                     }
                 }
+                await saveLeftover();
                 enterWaitingRoom();
             },
 
@@ -1137,7 +1141,8 @@
         // =====================================================================
         function subscribeSession() {
             if (unsubMe) unsubMe();
-            unsubMe = onValue(playerRef(), (snap) => {
+            return new Promise(resolve => { unsubMe = onValue(playerRef(), (snap) => {
+                resolve();
                 if (!currentRoom || isTeacher || isKicked) return;
                 if (!snap.exists()) {
                     isKicked = true; cleanupAll();
@@ -1155,8 +1160,9 @@
                 $('my-total-solved').textContent = safeNumber(p.solved);
                 $('my-total-combo').textContent = safeNumber(p.maxCombo);
                 $('my-total-wins').textContent = safeNumber(p.wins);
-                onMyRecord(p);
-            });
+                savedRecord = p;
+                onMyRecord(withRun(p));
+            }, () => resolve()); });
         }
 
         /** 방 설정(출제 범위, 혼자하기). 첫 값을 받은 뒤에 넘어갑니다. */
@@ -1188,14 +1194,15 @@
 
         // ① 내 칸은 항상 트랜잭션으로 고칩니다 — 강퇴로 지워진 노드를 되살리지 않습니다.
         async function changePlayer(updater) {
-            if (!currentRoom || !currentUser || isKicked) return;
+            if (!currentRoom || !currentUser || isKicked) return false;
             try {
-                await runTransaction(playerRef(), (cur) => {
+                const result = await runTransaction(playerRef(), (cur) => {
                     if (cur === null) return null;
                     updater(cur);
                     return cur;
                 });
-            } catch (e) { console.warn('내 기록 갱신 실패:', e); }
+                return result.committed && result.snapshot.exists();
+            } catch (e) { console.warn('내 기록 갱신 실패:', e); return false; }
         }
         async function beat() {
             await changePlayer(p => { p.lastHeartbeat = serverNow(); p.status = document.hidden ? 'away' : 'online'; });
@@ -1341,8 +1348,9 @@
             team = firstTeam;
             lastEventSeq = team.seq;
             lastTeammates = team.order.filter(n => n !== currentUser);
-            combo = 0; gameStats = { solved: 0, wrong: 0, maxCombo: 0 };
+            combo = 0;
             idsAtStart = knownIds;
+            openRun(teamId);
             bootstrap.Modal.getInstance($('dexModal'))?.hide();      // 도감을 보던 중이면 닫고 바로 시작
 
             clearInterval(waitingTimer);
@@ -1366,6 +1374,7 @@
                 const before = team;
                 team = normalizeTeam(snap.val());
                 if (team.phase !== 'playing') { endTeam(teamId); return; }
+                if (team.wave !== before.wave) saveRun();       // 중간저장
                 if (team.away[currentUser] && isConnected) returnToTeam(teamId).catch(() => { });   // 늦게 도착한 '끊김' 표시
                 renderTeam(before);
             });
@@ -1701,30 +1710,20 @@
                 const elapsedMs = Date.now() - questionAt;
                 const points = answerPoints(level, combo, elapsedMs, question.isTrap);
                 combo += 1;
-                const teamId = currentTeamId, comboNow = combo;
-                gameStats.solved += 1; gameStats.maxCombo = Math.max(gameStats.maxCombo, combo);
                 $('input-box').classList.add('good');
                 popText(`+${points}P${combo >= 3 ? ` 콤보 ${combo}` : ''}`, 14, arenaSize.h - 40);
                 changeTeam(t => applyCorrect(t, currentUser, points), true);
-                changePlayer(p => {
-                    p.solved = safeNumber(p.solved) + 1;
-                    p.earnedPoints = safeNumber(p.earnedPoints) + points;
-                    p.maxCombo = Math.max(safeNumber(p.maxCombo), gameStats.maxCombo);
-                    countLevel(p, level, 'o');
-                    const ms = Math.min(elapsedMs, SOLVE_LIMIT_MS), log = gameLog(p, teamId);
-                    p.solveMs = safeNumber(p.solveMs) + ms; p.timedSolved = safeNumber(p.timedSolved) + 1;
-                    log.o += 1; log.ms += ms; log.pt += points; log.c = Math.max(log.c, comboNow);
-                });
+                run.ms += Math.min(elapsedMs, SOLVE_LIMIT_MS); run.pt += points; run.c = Math.max(run.c, combo);
+                countAnswer(level, 'o');
                 setTimeout(() => { if (team?.phase === 'playing') nextQuestion(); }, 350);
                 return;
             }
 
-            combo = 0; wrongCount += 1; gameStats.wrong += 1;
+            combo = 0; wrongCount += 1;
             const box = $('input-box');
             const isUnreduced = evaluateFraction(typed) !== null && evaluateFraction(typed) === evaluateFraction(question.answer);
             changeTeam(t => applyWrong(t, currentUser, serverNow()), true);
-            const teamId = currentTeamId;
-            changePlayer(p => { p.wrong = safeNumber(p.wrong) + 1; countLevel(p, level, 'x'); gameLog(p, teamId).x += 1; });
+            countAnswer(level, 'x');
             box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake', 'locked');
             typed = '';
 
@@ -1738,20 +1737,92 @@
             showHint(isUnreduced ? '값은 맞아요! 약분해서 기약분수로 입력하세요.' : question.hint || '부호를 다시 확인해 보세요.');
             setTimeout(() => { isLocked = false; renderInput(); }, WRONG_LOCK_MS);
         }
-        /** 학습로그: 한 판을 한 칸에 모읍니다. o 정답, x 오답, ms 푼 시간, pt 포인트, c 최대 콤보 (끝나면 w 웨이브, r 결과, t 걸린 시간) */
-        function gameLog(p, teamId) {
-            p.games = p.games || {};
-            if (!p.games[teamId]) {
-                p.games[teamId] = { at: serverNow(), o: 0, x: 0, ms: 0, pt: 0, c: 0 };
-                const ids = Object.keys(p.games).sort((a, b) => safeNumber(p.games[a].at) - safeNumber(p.games[b].at));
-                ids.slice(0, -LOG_LIMIT).forEach(id => { delete p.games[id]; });
-            }
-            return p.games[teamId];
+        // ── 개인 기록 ── 문제마다 저장하지 않고 이 기기에 모았다가, 웨이브가 바뀔 때와 판이 끝날 때 저장합니다.
+        // 저장한 판은 players/{닉}/games/{팀} 에 두고, 끝난 판은 Firestore records 로 옮깁니다 (판 수 제한 없음).
+        const runKey = () => `defenseRun:${currentRoom}:${currentUser}`;
+        function readLocalRun() {
+            try { const saved = JSON.parse(localStorage.getItem(runKey())); return saved?.id && saved.lv ? saved : null; } catch (e) { return null; }
         }
-        function countLevel(p, level, key) {
-            p.levels = p.levels || {};
-            const row = p.levels[`L${level}`] = p.levels[`L${level}`] || { o: 0, x: 0 };
-            row[key] = safeNumber(row[key]) + 1;
+        function writeLocalRun() { try { localStorage.setItem(runKey(), JSON.stringify(run)); } catch (e) { } }
+        function clearLocalRun(teamId) { try { if (readLocalRun()?.id === teamId) localStorage.removeItem(runKey()); } catch (e) { } }
+
+        /** at 시작 시각, o 정답, x 오답, ms 푼 시간, pt 포인트, c 최대 콤보, w 웨이브, lv 단계별 정오답 (끝나면 r 결과, t 걸린 시간) */
+        function openRun(teamId) {
+            const blank = { id: teamId, at: serverNow(), o: 0, x: 0, ms: 0, pt: 0, c: 0, w: 1, lv: {} };
+            const saved = savedRecord?.games?.[teamId], local = readLocalRun();
+            run = saved ? { ...blank, ...structuredClone(saved) } : blank;                       // 새로고침: 중간저장에서 이어 가고
+            if (local?.id === teamId && local.o + local.x >= run.o + run.x) run = { ...blank, ...local };   // 기기에 더 최근 것이 있으면 그것부터
+            writeLocalRun();
+        }
+        function countAnswer(level, key) {
+            run[key] += 1;
+            const row = run.lv[`L${level}`] = run.lv[`L${level}`] || { o: 0, x: 0 };
+            row[key] += 1;
+            writeLocalRun();
+            onMyRecord(withRun(savedRecord));                  // 도감·칭호 알림은 저장을 기다리지 않습니다
+        }
+        /** 이번 판을 내 기록에 더합니다. 이미 저장한 만큼은 빼므로 여러 번 불러도 두 번 세지 않습니다. */
+        function mergeRun(p, played, result = {}) {
+            p.games = p.games || {}; p.levels = p.levels || {};
+            const saved = p.games[played.id] || {};
+            const added = (now, before) => Math.max(0, safeNumber(now) - safeNumber(before));
+            const solved = added(played.o, saved.o);
+            p.solved = safeNumber(p.solved) + solved; p.timedSolved = safeNumber(p.timedSolved) + solved;
+            p.wrong = safeNumber(p.wrong) + added(played.x, saved.x);
+            p.earnedPoints = safeNumber(p.earnedPoints) + added(played.pt, saved.pt);
+            p.solveMs = safeNumber(p.solveMs) + added(played.ms, saved.ms);
+            p.maxCombo = Math.max(safeNumber(p.maxCombo), played.c);
+            Object.entries(played.lv).forEach(([level, row]) => {
+                const before = saved.lv?.[level], mine = p.levels[level] || {};
+                p.levels[level] = { o: safeNumber(mine.o) + added(row.o, before?.o), x: safeNumber(mine.x) + added(row.x, before?.x) };
+            });
+            const { id, ...log } = structuredClone(played);
+            p.games[id] = { ...saved, ...log, ...result };
+            const ids = Object.keys(p.games).sort((a, b) => safeNumber(p.games[a].at) - safeNumber(p.games[b].at));
+            ids.slice(0, -LOG_LIMIT).forEach(old => { delete p.games[old]; });
+        }
+        function withRun(p) {
+            if (!run || !p) return p;
+            const merged = structuredClone(p);
+            mergeRun(merged, run);
+            return merged;
+        }
+        /** 중간저장 */
+        function saveRun() {
+            if (!run) return;
+            run.w = team.wave;
+            writeLocalRun();
+            const played = structuredClone(run);
+            return changePlayer(p => mergeRun(p, played));
+        }
+        /** 다시 들어왔는데 하던 팀이 이미 끝났을 때: 기기에 남은 기록을 저장합니다 */
+        async function saveLeftover() {
+            const left = readLocalRun();
+            if (left && await changePlayer(p => mergeRun(p, left))) clearLocalRun(left.id);
+            moveLogs();
+        }
+        /** 끝난 판의 학습로그를 Firestore로 옮깁니다. 실패하면 학생 칸에 그대로 남고 다음 판 뒤에 다시 시도합니다. */
+        async function moveLogs() {
+            const levels = levelsOf(roomSettings.topicMode), waves = topicOf(roomSettings.topicMode).waves;
+            for (const [id, g] of Object.entries(savedRecord?.games || {})) {
+                if (id === run?.id) continue;
+                const solved = safeNumber(g.o), tries = solved + safeNumber(g.x), wave = safeNumber(g.w) || 1;
+                const logRef = doc(recordsRef(currentRoom), `${id}_${currentUser}`);
+                try {
+                    await setDoc(logRef, {
+                        nickname: currentUser, score: safeNumber(g.pt), maxCombo: safeNumber(g.c),
+                        avgTime: solved ? Number((safeNumber(g.ms) / solved / 1000).toFixed(1)) : 0,
+                        maxLevel: levels.indexOf(waves[wave - 1]?.level) + 1, totalSolved: solved, totalAttempts: tries,
+                        accuracy: tries ? Math.round(solved / tries * 100) : 0,
+                        levelBreakdown: Object.fromEntries(levels.map((level, i) => [i + 1, { solved: safeNumber(g.lv?.[`L${level}`]?.o), wrong: safeNumber(g.lv?.[`L${level}`]?.x) }])),
+                        teamId: id, startedAt: safeNumber(g.at), maxWave: wave, result: g.r || 'left', playMs: safeNumber(g.t), playedAt: fsTimestamp()
+                    });
+                } catch (e) {                                  // 규칙이 고치기를 막으므로, 이미 옮긴 판이면 거부됩니다
+                    const isMoved = await getDoc(logRef).then(d => d.exists()).catch(() => false);
+                    if (!isMoved) { console.warn('학습로그를 옮기지 못했습니다:', e); continue; }
+                }
+                await changePlayer(p => { if (p.games) delete p.games[id]; });
+            }
         }
 
         let deleteHoldTimer = null;
@@ -1885,23 +1956,29 @@
             const isWin = team.phase === 'victory';
             const wave = team.wave, playMs = Math.max(0, safeNumber(team.finishedAt) - safeNumber(team.startedAt));
 
-            // 한 판의 결과를 내 기록에 한 번만 더합니다
-            changeTeam(t => { if (t.settled[currentUser]) return; t.settled[currentUser] = true; return t; }).then(done => {
-                if (done) changePlayer(p => {
+            // 남은 정답·오답과 한 판의 결과를 저장합니다 (판 수·승리는 한 번만)
+            const played = structuredClone(run);
+            changeTeam(t => { if (t.settled[currentUser]) return; t.settled[currentUser] = true; return t; }).then(async (isFirst) => {
+                const isSaved = await changePlayer(p => {
+                    mergeRun(p, played, { w: wave, r: isWin ? 'victory' : 'defeat', t: playMs });
+                    if (!isFirst) return;
                     p.plays = safeNumber(p.plays) + 1;
                     if (isWin) {
                         p.wins = safeNumber(p.wins) + 1;
                         p.bestClearMs = Math.min(safeNumber(p.bestClearMs) || Infinity, playMs);
                     }
-                    Object.assign(gameLog(p, teamId), { w: wave, r: isWin ? 'victory' : 'defeat', t: playMs });
                     p.bestWave = Math.max(safeNumber(p.bestWave), wave);
                 });
+                if (!isSaved) return;
+                clearLocalRun(played.id);
+                if (run?.id === played.id) run = null;
+                moveLogs();
             });
 
             const reason = { boss: '마왕을 물리쳤어요!', overrun: `몬스터가 ${FIELD_LIMIT}마리 쌓였어요.`, time: '시간 안에 마왕을 잡지 못했어요.' }[team.reason] || '';
             const rows = team.order.map(n => [n, safeNumber(team.earned[n])]).sort((a, b) => b[1] - a[1]);
             const total = Math.max(1, rows.reduce((sum, [, v]) => sum + v, 0));
-            const tries = gameStats.solved + gameStats.wrong;
+            const tries = run.o + run.x;
             const cover = $('game-cover');
             cover.innerHTML = `<div class="result-card">
                 <img src="${ASSETS}/${isWin ? 'heroes/legend_absolute_guardian' : 'monsters/w10_demon_king'}.svg" width="96" height="96" alt="">
@@ -1910,7 +1987,7 @@
                 <div class="text-start d-grid gap-2 mb-3">${rows.map(([n, v]) => `
                     <div><div class="d-flex justify-content-between fw-bold small"><span>${titleName(team.titles[n]) ? `<span class="text-secondary">「${titleName(team.titles[n])}」</span> ` : ''}${escapeHtml(n)}${n === currentUser ? ' (나)' : ''}</span><span>${v}P</span></div>
                     <div class="progress" style="height:10px"><div class="progress-bar" style="width:${v / total * 100}%;background:${ownerColor(n)}"></div></div></div>`).join('')}</div>
-                <p class="fw-bold mb-3">나: 정답 ${gameStats.solved}개 · 정답률 ${tries ? Math.round(gameStats.solved / tries * 100) : 0}% · 최대 콤보 ${gameStats.maxCombo}</p>
+                <p class="fw-bold mb-3">나: 정답 ${run.o}개 · 정답률 ${tries ? Math.round(run.o / tries * 100) : 0}% · 최대 콤보 ${run.c}</p>
                 <div id="result-dex" class="mb-3"></div>
                 <button type="button" class="btn btn-outline-success fw-bold w-100 mb-2" id="btn-result-dex">📖 내 도감</button>
                 <button type="button" class="btn btn-success btn-lg fw-bold w-100" id="btn-next-team">새 팀 찾기</button></div>`;
@@ -1924,7 +2001,7 @@
         // 5. 교사 대시보드
         // =====================================================================
         let adminRoom = '', adminUnsubs = [], adminTimer = null;
-        let adminPlayers = {}, adminStudents = [], adminTeams = {}, adminWaiting = {}, adminSettings = {};
+        let adminPlayers = {}, adminStudents = [], adminTeams = {}, adminWaiting = {}, adminSettings = {}, adminRecords = [];
         let openStudent = null;
         const isDenied = (e) => /permission[_-]denied/i.test(`${e?.code || ''} ${e?.message || ''}`);
         const RULE_HELP = 'Firebase 콘솔에서 <b>basic-operations-defense</b> 데이터베이스의 <b>규칙</b>을 게시했는지 확인해주세요.<br>' +
@@ -2010,7 +2087,7 @@
                 stopAdminSubs();
                 await room.deleteRoom(code);
                 // Firestore 하위 컬렉션은 문서를 지워도 남으므로 직접 비웁니다.
-                for (const c of [studentsRef, nicknamesRef, guestsRef]) {
+                for (const c of [studentsRef, nicknamesRef, guestsRef, recordsRef]) {
                     const snap = await getDocs(c(code));
                     await Promise.all(snap.docs.map(d => deleteDoc(d.ref)));
                 }
@@ -2026,7 +2103,7 @@
         function selectAdminRoom(code) {
             stopAdminSubs();
             adminRoom = code;
-            adminPlayers = {}; adminStudents = []; adminTeams = {}; adminWaiting = {}; adminSettings = {};
+            adminPlayers = {}; adminStudents = []; adminTeams = {}; adminWaiting = {}; adminSettings = {}; adminRecords = [];
             $('admin-body').classList.toggle('d-none', !code);
             $('admin-empty').classList.toggle('d-none', !!code);
             $('pendingGuestsContainer').innerHTML = '';
@@ -2046,6 +2123,10 @@
                 renderGuestApproval($('pendingGuestsContainer'), adminStudents, { studentsRef: studentsRef(code), guestsRef: guestsRef(code) });
                 queueAdminRender();
             }, () => { }));
+            adminUnsubs.push(onSnapshot(recordsRef(code), (snap) => {
+                adminRecords = snap.docs.map(d => d.data());
+                queueAdminRender();
+            }, (e) => console.warn('학습로그 구독 실패:', e)));
             adminTimer = setInterval(renderAdmin, 5000);
         }
         $('admin-room-select')?.addEventListener('change', (e) => selectAdminRoom(e.target.value));
@@ -2097,20 +2178,27 @@
             if (t?.phase === 'defeat') return { text: `${safeNumber(t.wave)}/${waveCount(t)} 패배`, tone: 'bg-light text-dark border' };
             return { text: '-', tone: '' };
         }
-        /** 학습로그 (최근 판부터) */
-        function gameLogsOf(p) {
+        /** 학습로그 (최근 판부터): 끝나서 Firestore로 옮긴 판 + 아직 학생 칸에 있는 판(중간저장) */
+        function gameLogsOf({ p, nick }) {
             const levelOfWave = (w) => topicOf(adminSettings.topicMode).waves[safeNumber(w) - 1]?.level;
-            return Object.entries(p.games || {}).map(([id, g]) => {
-                const t = adminTeams[id], phase = g.r || t?.phase, wave = safeNumber(g.w) || safeNumber(t?.wave);
-                const ok = safeNumber(g.o), total = ok + safeNumber(g.x), isPlaying = phase === 'playing' && p.currentTeam === id;
+            const makeLog = (id, { at, ok, total, points, combo, wave, result, solveSec, playMs }) => {
+                const isPlaying = !result && adminTeams[id]?.phase === 'playing' && p.currentTeam === id;
                 return {
-                    at: safeNumber(g.at), ok, total, points: safeNumber(g.pt), combo: safeNumber(g.c),
-                    result: phase === 'victory' ? '🏆 완주' : phase === 'defeat' ? '패배' : isPlaying ? '진행 중' : '중단',
-                    level: levelOfWave(wave) ? levelLabel(levelOfWave(wave)) : '-', wave,
-                    seconds: ok ? safeNumber(g.ms) / ok / 1000 : null,
-                    playMs: safeNumber(g.t)
+                    at, ok, total, points, combo, wave, playMs,
+                    result: result === 'victory' ? '🏆 완주' : result === 'defeat' ? '패배' : isPlaying ? '진행 중' : '중단',
+                    level: levelOfWave(wave) ? levelLabel(levelOfWave(wave)) : '-', seconds: ok ? solveSec : null
                 };
-            }).sort((a, b) => b.at - a.at);
+            };
+            const logs = new Map();
+            Object.entries(p.games || {}).forEach(([id, g]) => logs.set(id, makeLog(id, {
+                at: safeNumber(g.at), ok: safeNumber(g.o), total: safeNumber(g.o) + safeNumber(g.x), points: safeNumber(g.pt), combo: safeNumber(g.c),
+                wave: safeNumber(g.w), result: g.r, solveSec: safeNumber(g.ms) / Math.max(1, safeNumber(g.o)) / 1000, playMs: safeNumber(g.t)
+            })));
+            adminRecords.filter(rec => rec.nickname === nick).forEach(rec => logs.set(String(rec.teamId), makeLog(String(rec.teamId), {
+                at: safeNumber(rec.startedAt), ok: safeNumber(rec.totalSolved), total: safeNumber(rec.totalAttempts), points: safeNumber(rec.score), combo: safeNumber(rec.maxCombo),
+                wave: safeNumber(rec.maxWave), result: rec.result, solveSec: safeNumber(rec.avgTime), playMs: safeNumber(rec.playMs)
+            })));
+            return [...logs.values()].sort((a, b) => b.at - a.at);
         }
         /** 출제 범위에 맞춰 상·중·하가 몇 레벨부터인지 적습니다 */
         function renderAchievementGuide() {
@@ -2239,7 +2327,7 @@
                     <div class="fs-4 fw-bold">${percentText(c.ok, c.total)}</div><div class="small text-muted">${c.ok}맞 / ${c.total - c.ok}틀</div>
                     ${c.total ? `<span class="badge ${tone} mt-1">${name}</span>` : ''}</div></div>`;
             }).join('');
-            const logHtml = gameLogsOf(s.p).map(g => `<tr><td>${g.at ? new Date(g.at).toLocaleString('ko-KR') : '-'}</td><td>${g.result}</td><td class="fw-bold text-primary">${g.points}P</td>
+            const logHtml = gameLogsOf(s).map(g => `<tr><td>${g.at ? new Date(g.at).toLocaleString('ko-KR') : '-'}</td><td>${g.result}</td><td class="fw-bold text-primary">${g.points}P</td>
                 <td><span class="badge bg-success">${g.level}</span></td><td>${percentText(g.ok, g.total)} <span class="text-muted">(${g.ok}/${g.total})</span></td><td>${secondsText(g.seconds)}</td><td>${g.combo}</td>
                 <td>${g.playMs ? timeText(g.playMs) : '-'}</td></tr>`).join('') || '<tr><td colspan="8" class="text-muted py-3">아직 학습로그가 없습니다.</td></tr>';
             if ($('studentModalLogBody').renderedHtml !== logHtml) $('studentModalLogBody').innerHTML = $('studentModalLogBody').renderedHtml = logHtml;
@@ -2274,7 +2362,7 @@
             });
             const book = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(rows), '협동 디펜스');
-            const logs = list.flatMap(s => gameLogsOf(s.p).reverse().map((g, i) => ({
+            const logs = list.flatMap(s => gameLogsOf(s).reverse().map((g, i) => ({
                 '학번': safeText(sidByNick[s.nick] || ''), '닉네임': safeText(s.nick), '판': i + 1, '일시': g.at ? new Date(g.at).toLocaleString('ko-KR') : '',
                 '결과': g.result.replace('🏆 ', ''), '점수': g.points, '도달 레벨': g.level, '도달 웨이브': g.wave || '', '정답': g.ok, '오답': g.total - g.ok, '정답률(%)': percent(g.ok, g.total) ?? '',
                 '평균 풀이 시간(초)': g.seconds === null ? '' : Number(g.seconds.toFixed(1)), '최대 콤보': g.combo, '걸린 시간(초)': g.playMs ? Math.round(g.playMs / 1000) : ''
