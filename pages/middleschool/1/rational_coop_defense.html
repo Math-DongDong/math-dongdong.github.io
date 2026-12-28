@@ -80,6 +80,9 @@
         .monster .hp i { display:block; height:100%; background:#e23b2e; transition:width .3s; }
         .monster.boss { z-index:2; } .monster.boss .hp { height:6px; }
         .monster.hit img { animation:hit-shake .25s; }
+        .monster.blast img { animation:blast-flash .4s; }
+        @keyframes blast-flash { 20% { filter:brightness(2.4) drop-shadow(0 0 6px #ff7a1a); transform:scale(1.18); } }
+        .cell[data-role]::after { content:attr(data-role); position:absolute; right:0; top:0; font-size:min(13px, 3.4vw); line-height:1.2; border-radius:0 5px 0 6px; background:#ffffffd9; padding:0 2px; }
         @keyframes hit-shake { 25% { transform:translateX(-3px) rotate(-5deg); } 75% { transform:translateX(3px) rotate(5deg); } }
         #fx { position:absolute; inset:0; z-index:3; pointer-events:none; }
         #fx img { position:absolute; left:0; top:0; }
@@ -184,7 +187,7 @@
         #admin-players-tbody tr { cursor:pointer; }
 
         @media (prefers-reduced-motion:reduce) {
-            .waiting-spinner, .monster.hit img, #arena.danger::after, #btn-meteor.wanted, #input-box.shake { animation:none; }
+            .waiting-spinner, .monster.hit img, .monster.blast img, #arena.danger::after, #btn-meteor.wanted, #input-box.shake { animation:none; }
         }
     </style>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
@@ -322,10 +325,7 @@
                             <tbody id="admin-players-tbody"></tbody>
                         </table>
                     </div>
-                    <p class="small text-muted mt-2 mb-3">※ 레벨별 정답률에서 <span class="text-danger fw-bold">빨간색</span>은 보충이 필요한 레벨, <span class="text-success fw-bold">초록색</span>은 스스로 풀 수 있는 레벨, 회색은 아직 3번도 풀지 않은 레벨입니다. 획득 포인트가 많은 순서로 나오며, 포인트는 학생을 누르면 볼 수 있습니다. <b>완주 시간</b>은 마왕까지 모두 막아 이긴 판 중 가장 빠른 기록입니다. 정답률과 레벨은 웨이브가 바뀔 때와 판이 끝날 때 새로 고쳐집니다. <b>플레이</b>는 접속 상태이며, 끊긴 지 30분이 지나면 플레이 횟수로 바뀝니다.</p>
-
-                    <!-- 성취수준 설명 -->
-                    <div class="dash-stat-box" id="achievement-guide"></div>
+                    <p class="small text-muted mt-2 mb-0">※ 레벨별 정답률: <span class="text-success fw-bold">초록</span> 스스로 풀 수 있음 (3번 이상 풀어 70% 이상) · <span class="text-danger fw-bold">빨강</span> 보충 필요 (70% 미만) · 회색 3번도 풀지 않음. 맞힌 개수와 판별 기록은 학생을 누르면 볼 수 있습니다. <b>최고 획득포인트</b>(한 판 최고 점수)가 높은 순서입니다.</p>
                 </div>
                 <p class="text-center text-muted py-5 mb-0" id="admin-empty">방을 선택하거나 새로 만들어주세요.</p>
             </div>
@@ -358,15 +358,15 @@
 
     <!-- 학생 상세 -->
     <div class="modal fade" id="studentModal" tabindex="-1" aria-labelledby="studentModalTitle" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg"><div class="modal-content rounded-4 border-0 shadow">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-xl"><div class="modal-content rounded-4 border-0 shadow">
             <div class="modal-header border-0 pb-0"><h2 class="modal-title h5 fw-bold" id="studentModalTitle"></h2>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button></div>
-            <div class="modal-body"><div class="mb-2" id="studentModalGrade"></div><p class="text-muted small" id="studentModalSummary"></p>
+            <div class="modal-body">
                 <h3 class="h6 fw-bold mb-2">레벨별 누적 성적</h3>
                 <div id="studentModalLevels" class="row g-2 mb-4"></div>
                 <h3 class="h6 fw-bold mb-2">학습로그</h3>
                 <div class="table-responsive" id="studentModalLog"><table class="table table-hover text-center align-middle text-nowrap small mb-0">
-                    <thead class="table-light"><tr><th>일시</th><th>결과</th><th>점수</th><th>도달 레벨</th><th>정답률</th><th>평균 풀이</th><th>콤보</th><th>걸린 시간</th></tr></thead>
+                    <thead class="table-light"><tr id="studentModalLogHead"></tr></thead>
                     <tbody id="studentModalLogBody"></tbody></table></div>
                 <div id="studentModalDex" class="border-top mt-3 pt-3"></div></div>
         </div></div>
@@ -406,7 +406,7 @@
         const SPAWN_COUNT = 20, SPAWN_MS = 1700;
         const MINION_SHARE = 0.3;          // 마왕전에서 팀 공격력 중 부하에게 쓰는 비율
         const FINAL_SPAWN_MS = 5000;       // 마왕전은 20마리 뒤에도 부하가 이 간격으로 끝까지 나옵니다
-        const MONSTER_HP = 1.8;            // 몬스터 체력 배율: 아래 웨이브 표의 체력에 곱합니다 (마왕 제외)
+        const MONSTER_HP = 2.2;            // 몬스터 체력 배율: 아래 웨이브 표의 체력에 곱합니다 (마왕 제외)
         const MID_BOSS_HP = 6, FINAL_BOSS_HP = 26;  // 웨이브 표 체력의 몇 배인지 (중간 보스는 체력 배율도 적용)
         const TICK_MS = 2000;
         const MAX_GAP_MS = 5000;           // 모두 멈췄다가 이어질 때 한 번에 흐르는 시간의 한도
@@ -419,6 +419,17 @@
             ['power_pyromancer', 'reciprocal_ninja'],
             ['absolute_guardian', 'zero_archmage']
         ];
+        // 영웅의 역할. 표에 없으면 집중
+        const HERO_ROLES = {
+            focus: { name: '집중', icon: '⚔️', desc: '맨 앞 몬스터부터 차례로 공격' },
+            area: { name: '범위', icon: '💥', desc: '앞의 몬스터 4마리를 한꺼번에 공격' },
+            boss: { name: '보스 사냥', icon: '🎯', desc: '보스가 있으면 보스에게 1.5배 피해' }
+        };
+        const ROLE_OF = { number_mage: 'area', fraction_alchemist: 'area', power_pyromancer: 'area', zero_archmage: 'area',
+            times_dualblade: 'boss', reciprocal_ninja: 'boss', absolute_guardian: 'boss' };
+        const roleOf = (kind) => Object.hasOwn(ROLE_OF, kind) ? ROLE_OF[kind] : 'focus';
+        const AREA_TARGETS = 4, AREA_RATE = 0.4;    // 한 마리마다 공격력의 40%. 몬스터가 적으면 나눠서 합계가 100% 아래로 내려가지 않습니다
+        const BOSS_RATE = 1.5;
         // 출제 단계 1~4: plus_minus Lv.1~4 / 5~10: multiply_divide Lv.1~6
         const LEVELS = [null,
             { name: '정수의 덧셈', short: '덧셈', point: 10 }, { name: '덧셈과 뺄셈', short: '뺄셈', point: 12 },
@@ -604,6 +615,7 @@
             for (const id of ids) {
                 if (damage <= 0) break;
                 const m = t.monsters[id];
+                if (!m) continue;
                 const rate = m.sh > 0 ? SHIELD_LEAK : 1;
                 const hit = Math.min(m.h, damage * rate);
                 m.h = Math.round((m.h - hit) * 10) / 10;
@@ -611,6 +623,28 @@
                 if (m.h <= 0) delete t.monsters[id];
             }
             return Math.max(0, damage);
+        }
+
+        /** 영웅 공격: 범위 → 보스 사냥 → 집중. 앞의 두 역할이 쓰고 남은 피해는 집중 공격에 더해 버려지지 않습니다. */
+        function attackWithHeroes(t, seconds) {
+            const damage = { focus: 0, area: 0, boss: 0 };
+            Object.values(t.heroes).forEach(h => { damage[roleOf(h.k)] += heroPower(t, h) * seconds; });
+            const order = monstersInOrder(t);
+            const kingId = order.find(id => t.monsters[id].b === 2);
+            const minions = order.filter(id => id !== kingId);
+
+            const areaTargets = (kingId ? [kingId, ...minions] : minions).slice(0, AREA_TARGETS);
+            const areaHit = damage.area * Math.max(AREA_RATE, 1 / Math.max(1, areaTargets.length));
+            let spare = 0;
+            areaTargets.forEach(id => { spare += strike(t, [id], areaHit); });
+
+            spare += strike(t, order.filter(id => t.monsters[id]?.b), damage.boss * BOSS_RATE) / BOSS_RATE;
+
+            const rest = damage.focus + spare;
+            if (kingId) {                                 // 마왕전: 부하와 마왕을 함께 공격하고, 부하에게 쓰고 남은 피해는 마왕에게
+                const left = strike(t, minions, rest * MINION_SHARE);
+                strike(t, [kingId], rest * (1 - MINION_SHARE) + left);
+            } else strike(t, order, rest);
         }
 
         // ── 시간의 흐름 ── 팀 리더 한 명이 2초마다 부릅니다
@@ -652,14 +686,8 @@
                 t.spawned += 1;
             }
 
-            // 3) 영웅 자동 공격: 앞에 있는(먼저 나온) 몬스터부터, 남은 피해는 다음 몬스터로
-            const damage = Object.values(t.heroes).reduce((sum, h) => sum + heroPower(t, h), 0) * gap / 1000;
-            const order = monstersInOrder(t);
-            const kingId = order.find(id => t.monsters[id].b === 2);
-            if (kingId) {                                 // 마왕전: 부하와 마왕을 함께 공격하고, 부하에게 쓰고 남은 피해는 마왕에게
-                const left = strike(t, order.filter(id => id !== kingId), damage * MINION_SHARE);
-                strike(t, [kingId], damage * (1 - MINION_SHARE) + left);
-            } else strike(t, order, damage);
+            // 3) 영웅 자동 공격
+            attackWithHeroes(t, gap / 1000);
 
             // 4) 메테오 조건 (안 낸 팀원이 나간 경우)
             if (Object.keys(t.paid).length) fireMeteorIfReady(t, now);
@@ -1042,7 +1070,7 @@
                 { src: `${ASSETS}/guide/2_points.gif`, alt: '문제를 풀어 포인트를 얻고, 틀리면 힌트가 나오는 모습', title: '2. 계산해서 포인트 모으기',
                   desc: '연속으로 맞히거나 빨리 풀면 포인트를 더 많이 받아요. 틀리면 몬스터가 1마리 더 나옵니다. 분수는 -1/6처럼 기약분수로 입력하세요. 맞힌 개수가 쌓이면 문제 레벨이 올라가고, 다음 판에도 이어집니다.' },
                 { src: `${ASSETS}/guide/3_summon.gif`, alt: '영웅을 소환하고 합성한 뒤 강화하는 모습', title: '3. 영웅 소환과 강화',
-                  desc: '30P로 영웅을 소환하면 자동으로 공격합니다. 같은 영웅 3명이 모이면 더 강한 영웅으로 합쳐져요. 50P 강화는 팀 전체의 공격력을 올립니다.' },
+                  desc: '30P로 영웅을 소환하면 자동으로 공격합니다. 같은 영웅 3명이 모이면 더 강한 영웅으로 합쳐져요. ⚔️는 앞의 몬스터부터, 💥는 4마리를 한꺼번에, 🎯는 보스를 더 세게 공격합니다. 50P 강화는 팀 전체의 공격력을 올려요.' },
                 { src: `${ASSETS}/guide/4_meteor.gif`, alt: '팀원 세 명이 포인트를 내서 메테오가 떨어지는 모습', title: '4. 합동 메테오',
                   desc: '팀원이 모두 40P씩 내면 모든 몬스터를 공격합니다. 위쪽 이름표에 ☄️가 있으면 이미 낸 친구예요. 마왕의 실드도 메테오로 깨뜨립니다.' },
                 { src: `${ASSETS}/guide/5_win.gif`, alt: '몬스터를 긴급 제거하고 마왕을 물리쳐 승리하는 모습', title: '5. 승리와 패배',
@@ -1453,6 +1481,7 @@
                 if (cell.dataset.key === key) continue;
                 cell.dataset.key = key;
                 cell.className = h ? `cell g${safeNumber(h.g)}` : 'cell';
+                if (h) cell.dataset.role = HERO_ROLES[roleOf(h.k)].icon; else delete cell.dataset.role;
                 cell.style.setProperty('--owner', h ? ownerColor(h.o) : 'transparent');
                 cell.innerHTML = h && heroImage(h) ? `<img src="${heroImage(h)}" alt="">` : '';
             }
@@ -1575,12 +1604,16 @@
             const c = el.getBoundingClientRect(), a = $('arena').getBoundingClientRect();
             return { x: c.left - a.left + c.width / 2, y: c.top - a.top + c.height / 2 };
         }
+        /** targets: 이번에 피해를 입은 몬스터들. 역할에 맞는 몬스터를 향해 쏩니다 (피해 계산은 이미 끝났고 여기는 그림만) */
         function fireShots(targets) {
             const heroes = Object.entries(team.heroes);
             if (!targets.length || !heroes.length || reducedMotion() || document.hidden) return;
+            const front = [...targets].sort((a, b) => a.m.s - b.m.s), bosses = front.filter(node => node.m.b);
+            const flash = (node, name) => { node.el.classList.remove('hit', 'blast'); void node.el.offsetWidth; node.el.classList.add(name); };
             shuffle(heroes).slice(0, MAX_SHOTS).forEach(([cell, h], i) => {
                 if (!HEROES[safeNumber(h.g)]?.includes(h.k)) return;
-                const node = targets[i % targets.length], delay = Math.random() * 900, duration = 260;
+                const role = roleOf(h.k), delay = Math.random() * 900, duration = 260;
+                const node = role === 'boss' && bosses.length ? bosses[0] : role === 'area' ? front[0] : front[i % Math.min(front.length, 3)];
                 const start = cellCenter(cell);
                 const end = monsterPosition(node.m, viewNow() + delay + duration);
                 const angle = NO_ROTATE.includes(h.k) ? 0 : Math.atan2(end.y - start.y, end.x - start.x) * 180 / Math.PI;
@@ -1593,15 +1626,22 @@
                     { transform: `translate(${end.x - 13}px, ${end.y - 13}px) rotate(${angle}deg)`, opacity: 1 }
                 ], { duration, delay, fill: 'backwards' }).onfinish = () => {
                     img.remove();
-                    playEffect('hit_spark', end.x, end.y, 26, 220);
-                    node.el.classList.remove('hit'); void node.el.offsetWidth; node.el.classList.add('hit');
+                    if (role !== 'area') {
+                        playEffect('hit_spark', end.x, end.y, role === 'boss' && node.m.b ? 46 : 26, 220);
+                        return flash(node, 'hit');
+                    }
+                    front.slice(0, AREA_TARGETS).forEach(near => {      // 범위: 여러 마리가 동시에 번쩍입니다
+                        const at = monsterPosition(near.m, viewNowSafe());
+                        playEffect('meteor_impact', at.x, at.y, 40, 380);
+                        flash(near, 'blast');
+                    });
                 };
                 img.style.opacity = 0;
             });
         }
-        function popText(text, x, y) {
+        function popText(text, x, y, size = 24) {
             const el = document.createElement('div');
-            el.className = 'pop'; el.textContent = text;
+            el.className = 'pop'; el.textContent = text; el.style.fontSize = `${size}px`;
             $('fx').appendChild(el);
             el.animate([
                 { transform: `translate(${x}px, ${y}px) scale(.7)`, opacity: 0 },
@@ -1653,6 +1693,8 @@
                     const at = cellCenter(e.c), grade = Math.min(3, safeNumber(e.g));
                     if (e.type === 'merge') playEffect('merge_star', at.x, at.y, 60, 800);
                     else playEffect(`summon_${GRADE_KEYS[grade]}`, at.x, at.y - 8, grade === 3 ? 96 : 64, 900, { from: 'scale(.8)', to: 'scale(1)' });
+                    const role = HERO_ROLES[roleOf(e.k)];
+                    popText(`${role.icon} ${role.name}`, Math.max(4, Math.min(at.x - 34, arenaSize.w - 110)), at.y, 17);
                     if (e.type === 'merge' || grade >= 2) showToast(`${e.type === 'merge' ? '✨ 3명 합성!' : `🎲 ${who}:`} ${GRADE_NAMES[grade]} 영웅 등장!`);
                 } else if (e.type === 'upgrade') {
                     playEffect('upgrade_arrow', center.x, center.y, 56, 900, { from: 'translateY(20px)', to: 'translateY(-16px)' });
@@ -1928,10 +1970,10 @@
         function renderDex() {
             const c = myCollection(), found = c.items.filter(i => i.isFound).length;
             $('dexModalTitle').textContent = `📖 ${c.type === 'hero' ? '영웅' : '몬스터'} 도감 ${found}/${c.items.length}`;
-            const guide = c.type === 'hero' ? '내가 직접 소환하거나 합성한 영웅이 등록됩니다.' : '몬스터와 짝인 문제를 맞힌 개수로 등록되고 칭호를 얻습니다. 마왕은 팀이 이긴 횟수로 셉니다.';
+            const guide = c.type === 'hero' ? `내가 직접 소환하거나 합성한 영웅이 등록됩니다.<br>${Object.values(HERO_ROLES).map(role => `${role.icon} <b>${role.name}</b>: ${role.desc}`).join('<br>')}` : '몬스터와 짝인 문제를 맞힌 개수로 등록되고 칭호를 얻습니다. 마왕은 팀이 이긴 횟수로 셉니다.';
             const list = c.type === 'hero'
                 ? `<div class="dex-heroes mb-3">${c.items.map(i => `<div class="dex-hero g${i.g}${i.isFound ? '' : ' dex-locked'}"><img src="${dexImage(c, i)}" alt="">
-                    <div class="fw-bold">${i.isFound ? i.name : '???'}</div><div class="text-muted">${GRADE_NAMES[i.g]}</div></div>`).join('')}</div>
+                    <div class="fw-bold">${i.isFound ? i.name : '???'}</div><div class="text-muted">${GRADE_NAMES[i.g]}</div><div class="text-muted">${HERO_ROLES[roleOf(i.id)].icon} ${HERO_ROLES[roleOf(i.id)].name}</div></div>`).join('')}</div>
                     <div class="d-flex flex-wrap gap-2">${titleButton('heroes_8', c, '전설을 뺀 8명 등록')}${titleButton('heroes_10', c, '10명 모두 등록')}</div>`
                 : `<div class="d-grid gap-2 mb-3">${c.items.map(i => {
                     const goal = i.need[Math.min(i.tier, 2)];
@@ -2024,7 +2066,7 @@
         // 5. 교사 대시보드
         // =====================================================================
         let adminRoom = '', adminUnsubs = [], adminTimer = null;
-        let adminPlayers = {}, adminStudents = [], adminTeams = {}, adminWaiting = {}, adminSettings = {}, adminRecords = [];
+        let adminPlayers = {}, adminStudents = [], adminTeams = {}, adminWaiting = {}, adminSettings = {}, adminRecords = new Map();   // 닉네임 → 끝난 판 기록
         let openStudent = null;
         const isDenied = (e) => /permission[_-]denied/i.test(`${e?.code || ''} ${e?.message || ''}`);
         const RULE_HELP = 'Firebase 콘솔에서 <b>basic-operations-defense</b> 데이터베이스의 <b>규칙</b>을 게시했는지 확인해주세요.<br>' +
@@ -2126,7 +2168,7 @@
         function selectAdminRoom(code) {
             stopAdminSubs();
             adminRoom = code;
-            adminPlayers = {}; adminStudents = []; adminTeams = {}; adminWaiting = {}; adminSettings = {}; adminRecords = [];
+            adminPlayers = {}; adminStudents = []; adminTeams = {}; adminWaiting = {}; adminSettings = {}; adminRecords = new Map();
             $('admin-body').classList.toggle('d-none', !code);
             $('admin-empty').classList.toggle('d-none', !!code);
             $('pendingGuestsContainer').innerHTML = '';
@@ -2147,7 +2189,8 @@
                 queueAdminRender();
             }, () => { }));
             adminUnsubs.push(onSnapshot(recordsRef(code), (snap) => {
-                adminRecords = snap.docs.map(d => d.data());
+                adminRecords = new Map();
+                snap.docs.map(d => d.data()).forEach(rec => adminRecords.set(rec.nickname, [...(adminRecords.get(rec.nickname) || []), rec]));
                 queueAdminRender();
             }, (e) => console.warn('학습로그 구독 실패:', e)));
             adminTimer = setInterval(renderAdmin, 5000);
@@ -2198,47 +2241,32 @@
         }
         /** 학습로그 (최근 판부터): 끝나서 Firestore로 옮긴 판 + 아직 학생 칸에 있는 판(중간저장) */
         function gameLogsOf({ p, nick }) {
-            const makeLog = (id, { at, ok, total, points, combo, wave, top, result, solveSec, playMs }) => {
+            const makeLog = (id, { at, ok, total, points, combo, wave, top, counts, result, solveSec, playMs }) => {
                 const isPlaying = !result && adminTeams[id]?.phase === 'playing' && p.currentTeam === id;
                 return {
-                    at, ok, total, points, combo, wave, playMs,
+                    at, ok, total, points, combo, wave, playMs, counts,      // counts: 레벨 순서대로 { ok, total }
                     result: result === 'victory' ? '🏆 완주' : result === 'defeat' ? '패배' : isPlaying ? '진행 중' : '중단',
                     level: roomLevels()[top - 1] ? levelLabel(roomLevels()[top - 1]) : '-', seconds: ok ? solveSec : null
                 };
             };
+            const countOf = (ok, wrong) => ({ ok: safeNumber(ok), total: safeNumber(ok) + safeNumber(wrong) });
             const logs = new Map();
             Object.entries(p.games || {}).forEach(([id, g]) => logs.set(id, makeLog(id, {
                 at: safeNumber(g.at), ok: safeNumber(g.o), total: safeNumber(g.o) + safeNumber(g.x), points: safeNumber(g.pt), combo: safeNumber(g.c),
-                wave: safeNumber(g.w), top: safeNumber(g.top), result: g.r, solveSec: safeNumber(g.ms) / Math.max(1, safeNumber(g.o)) / 1000, playMs: safeNumber(g.t)
+                wave: safeNumber(g.w), top: safeNumber(g.top), counts: roomLevels().map(level => countOf(g.lv?.[`L${level}`]?.o, g.lv?.[`L${level}`]?.x)), result: g.r, solveSec: safeNumber(g.ms) / Math.max(1, safeNumber(g.o)) / 1000, playMs: safeNumber(g.t)
             })));
-            adminRecords.filter(rec => rec.nickname === nick).forEach(rec => logs.set(String(rec.teamId), makeLog(String(rec.teamId), {
+            (adminRecords.get(nick) || []).forEach(rec => logs.set(String(rec.teamId), makeLog(String(rec.teamId), {
                 at: safeNumber(rec.startedAt), ok: safeNumber(rec.totalSolved), total: safeNumber(rec.totalAttempts), points: safeNumber(rec.score), combo: safeNumber(rec.maxCombo),
-                wave: safeNumber(rec.maxWave), top: safeNumber(rec.maxLevel), result: rec.result, solveSec: safeNumber(rec.avgTime), playMs: safeNumber(rec.playMs)
+                wave: safeNumber(rec.maxWave), top: safeNumber(rec.maxLevel), counts: roomLevels().map((level, i) => countOf(rec.levelBreakdown?.[i + 1]?.solved, rec.levelBreakdown?.[i + 1]?.wrong)), result: rec.result, solveSec: safeNumber(rec.avgTime), playMs: safeNumber(rec.playMs)
             })));
             return [...logs.values()].sort((a, b) => b.at - a.at);
-        }
-        /** 출제 범위에 맞춰 상·중·하가 몇 레벨부터인지 적습니다 */
-        function renderAchievementGuide() {
-            const count = roomLevels().length, { high, mid } = achievementCuts(count);
-            const range = (from, to) => from === to ? `Lv.${from}` : `Lv.${from} ~ ${to}`;
-            const rows = [
-                ['bg-success', '상 (우수)', range(high, count), '어려운 문제까지 스스로 풉니다.'],
-                ['bg-warning text-dark', '중 (보통)', range(mid, high - 1), '기본 문제는 풀지만 어려운 문제에서 막힙니다.'],
-                ['bg-danger', '하 (보충)', mid === 2 ? 'Lv.1 이하' : `Lv.${mid - 1} 이하`, '기본 문제부터 보충이 필요합니다.'],
-                ['bg-secondary', '판정 중', '아직 모름', '어디에서 막히는지 알 만큼 문제를 풀지 않았습니다.']];
-            const html = `<h3 class="h6 fw-bold mb-2">📖 종합 성취수준 보는 법</h3>
-                <p class="small mb-2"><b>레벨</b>은 학생이 <b>스스로 풀 수 있는 가장 높은 레벨</b>입니다. 한 레벨의 문제를 <b>${MASTERY.minTried}번 이상 풀어 ${MASTERY.rate * 100}% 이상</b> 맞히면 그 레벨은 ‘가능’, 못 미치면 ‘보충’입니다.</p>
-                <div class="table-responsive"><table class="table table-sm align-middle small mb-2"><thead><tr><th>성취수준</th><th>학생의 레벨</th><th>뜻</th></tr></thead><tbody>
-                ${rows.map(([tone, name, level, meaning]) => `<tr><td><span class="badge ${tone}">${name}</span></td><td class="fw-bold text-nowrap">${level}</td><td>${meaning}</td></tr>`).join('')}</tbody></table></div>
-                <p class="small text-muted mb-0">팀 승패나 도달한 웨이브는 넣지 않고 본인이 푼 문제로만 판정합니다. 어려운 레벨을 우연히 맞힌 경우를 거르려고, 그 아래에 ‘보충’ 레벨이 많으면(4개 중 1개 초과) 높은 레벨로 인정하지 않습니다.</p>`;
-            const box = $('achievement-guide');
-            if (box.renderedHtml !== html) box.innerHTML = box.renderedHtml = html;
         }
         const achievementOf = (p) => getAchievement(roomLevels().map(level => ({ level, ...levelCount(p, level) })));
         const adminPlayerList = () => Object.entries(adminPlayers).map(([id, p]) => ({
             id, p, nick: String(p.nickname || id), points: safeNumber(p.earnedPoints),
             ok: safeNumber(p.solved), total: safeNumber(p.solved) + safeNumber(p.wrong)
-        })).sort((a, b) => b.points - a.points || safeNumber(a.p.joinedAt) - safeNumber(b.p.joinedAt));
+        })).map(s => ({ ...s, best: Math.max(0, ...gameLogsOf(s).map(g => g.points)) }))      // 한 판 최고 점수
+            .sort((a, b) => b.best - a.best || b.points - a.points || safeNumber(a.p.joinedAt) - safeNumber(b.p.joinedAt));
 
         function renderAdmin() {
             if (!adminRoom) return;
@@ -2260,7 +2288,6 @@
                 const count = seconds.filter(sec => sec <= limit && sec > (SPEEDS[i - 1]?.[0] ?? -1)).length;
                 return statRow(label, seconds.length ? count / seconds.length * 100 : 0, count ? `${count}명` : '', count ? '' : '0명', color);
             }).join('');
-            renderAchievementGuide();
 
             // 참가자 표
             renderPlayerRows(list.map((s, i) => {
@@ -2274,7 +2301,7 @@
                         ? `<div class="small text-danger">보충: ${grade.weakNames[0]}${grade.weakNames.length > 1 ? ` 외 ${grade.weakNames.length - 1}` : ''}</div>` : ''),
                     ...roomLevels().map((level, i) => levelCell(levelCount(s.p, level), grade.results[i])),
                     secondsText(averageSeconds(s.p)),
-                    safeNumber(s.p.bestClearMs) ? timeText(s.p.bestClearMs) : '-',
+                    s.best ? `${s.best.toLocaleString()}P` : '-',
                     `${safeNumber(s.p.maxCombo)}`,
                     playStatusCell(s.p, s.p.plays, now),          // 접속 상태 → 끊긴 지 30분이 지나면 플레이 횟수
                     online ? '-' : '<button type="button" class="btn btn-outline-danger btn-sm btn-kick">강퇴</button>'
@@ -2286,10 +2313,10 @@
         /** 바뀐 칸만 고칩니다. 표를 통째로 다시 그리면 누르는 순간 [강퇴] 버튼이 사라져 눌리지 않습니다. */
         /** [열 이름, 칸 모양]. 레벨 열은 방의 출제 범위만큼 생깁니다 */
         const playerColumns = () => [['학번', 'col-studentid fw-bold text-secondary'], ['닉네임', 'fw-bold'], ['웨이브', ''], ['종합 성취수준', ''], ['레벨', ''],
-            ...roomLevels().map(level => [levelLabel(level).replace(' ', '<br>'), '']), ['평균 풀이', ''], ['완주 시간', ''], ['최대 콤보', ''], ['플레이', ''], ['관리', '']];
+            ...roomLevels().map(level => [levelLabel(level).replace(' ', '<br>'), '']), ['평균 풀이', ''], ['최고 획득포인트', 'fw-bold text-success'], ['최대 콤보', ''], ['플레이', ''], ['관리', '']];
         const LEVEL_TEXT = { able: 'text-success', weak: 'text-danger', unknown: 'text-muted' };
         const levelCell = ({ ok, total }, result) => total
-            ? `<div class="fw-bold ${LEVEL_TEXT[result]}">${percentText(ok, total)}</div><div class="small text-muted">${ok}/${total}</div>` : '<span class="text-muted">-</span>';
+            ? `<span class="fw-bold ${LEVEL_TEXT[result]}">${percentText(ok, total)}</span>` : '<span class="text-muted">-</span>';
         function renderPlayerRows(rows) {
             const tbody = $('admin-players-tbody'), columns = playerColumns(), head = $('admin-players-head');
             if (tbody.matches(':active')) { queueAdminRender(); return; }   // 누르는 동안 고치면 버튼이 밀려 눌리지 않습니다
@@ -2340,19 +2367,19 @@
             const s = adminPlayerList().find(x => x.id === openStudent);
             if (!s) return;
             $('studentModalTitle').textContent = `📋 ${s.nick} 님의 전체 이력`;
-            $('studentModalSummary').textContent = `획득 ${s.points}P · 정답률 ${percentText(s.ok, s.total)} (${s.ok}/${s.total}) · 최대 콤보 ${safeNumber(s.p.maxCombo)} · 평균 풀이 ${secondsText(averageSeconds(s.p))} · 승리 ${safeNumber(s.p.wins)}/${safeNumber(s.p.plays)}판 · 최고 Wave ${safeNumber(s.p.bestWave)}${safeNumber(s.p.bestClearMs) ? ` · 최단 완주 ${timeText(s.p.bestClearMs)}` : ''}`;
             const grade = achievementOf(s.p);
-            $('studentModalGrade').innerHTML = `<span class="badge fs-6 ${grade.badge}">${grade.label}</span> <b>${grade.reachText ? `${grade.reachText}까지 스스로 풀 수 있어요` : '아직 판정할 만큼 풀지 않았어요'}</b>` +
-                (grade.weakNames.length ? `<div class="small text-danger mt-1">보충이 필요한 레벨: ${grade.weakNames.join(', ')}</div>` : '');
             $('studentModalLevels').innerHTML = roomLevels().map((level, i) => {
                 const c = levelCount(s.p, level), [name, tone] = LEVEL_RESULT[grade.results[i]];
                 return `<div class="col-6 col-md-3"><div class="level-card"><div class="small text-muted fw-bold">${levelLabel(level)}</div>
                     <div class="fs-4 fw-bold">${percentText(c.ok, c.total)}</div><div class="small text-muted">${c.ok}맞 / ${c.total - c.ok}틀</div>
                     ${c.total ? `<span class="badge ${tone} mt-1">${name}</span>` : ''}</div></div>`;
             }).join('');
+            const headHtml = ['일시', '결과', '점수', '도달 레벨', '정답률', ...roomLevels().map(level => levelLabel(level).replace(' ', '<br>')), '평균 풀이', '콤보', '걸린 시간'].map(name => `<th>${name}</th>`).join('');
+            if ($('studentModalLogHead').renderedHtml !== headHtml) $('studentModalLogHead').innerHTML = $('studentModalLogHead').renderedHtml = headHtml;
             const logHtml = gameLogsOf(s).map(g => `<tr><td>${g.at ? new Date(g.at).toLocaleString('ko-KR') : '-'}</td><td>${g.result}</td><td class="fw-bold text-primary">${g.points}P</td>
-                <td><span class="badge bg-success">${g.level}</span></td><td>${percentText(g.ok, g.total)} <span class="text-muted">(${g.ok}/${g.total})</span></td><td>${secondsText(g.seconds)}</td><td>${g.combo}</td>
-                <td>${g.playMs ? timeText(g.playMs) : '-'}</td></tr>`).join('') || '<tr><td colspan="8" class="text-muted py-3">아직 학습로그가 없습니다.</td></tr>';
+                <td><span class="badge bg-success">${g.level}</span></td><td>${percentText(g.ok, g.total)} <span class="text-muted">(${g.ok}/${g.total})</span></td>
+                ${g.counts.map(c => `<td>${c.total ? `<span class="fw-bold">${percentText(c.ok, c.total)}</span><br><span class="text-muted">${c.ok}/${c.total}</span>` : '-'}</td>`).join('')}<td>${secondsText(g.seconds)}</td><td>${g.combo}</td>
+                <td>${g.playMs ? timeText(g.playMs) : '-'}</td></tr>`).join('') || `<tr><td colspan="${8 + roomLevels().length}" class="text-muted py-3">아직 학습로그가 없습니다.</td></tr>`;
             if ($('studentModalLogBody').renderedHtml !== logHtml) $('studentModalLogBody').innerHTML = $('studentModalLogBody').renderedHtml = logHtml;
             const dex = getCollection(adminSettings.topicMode, s.p), box = $('studentModalDex');
             const html = `<div class="fw-bold small mb-1">📖 ${dex.type === 'hero' ? '영웅' : '몬스터'} 도감 ${dex.items.filter(i => i.isFound).length}/${dex.items.length}</div>
@@ -2373,7 +2400,7 @@
                 const grade = achievementOf(s.p);
                 const row = {
                     '학번': safeText(sidByNick[s.nick] || ''), '닉네임': safeText(s.nick),
-                    '종합 성취수준': grade.label, '레벨': grade.reachText, '보충 레벨': grade.weakNames.join(', '), '획득 포인트': s.points, '정답': s.ok, '오답': s.total - s.ok,
+                    '종합 성취수준': grade.label, '레벨': grade.reachText, '보충 레벨': grade.weakNames.join(', '), '최고 획득포인트': s.best || '', '총 획득 포인트': s.points, '정답': s.ok, '오답': s.total - s.ok,
                     '정답률(%)': percent(s.ok, s.total) ?? '', '평균 풀이 시간(초)': averageSeconds(s.p) === null ? '' : Number(averageSeconds(s.p).toFixed(1)), '최단 완주 시간(초)': safeNumber(s.p.bestClearMs) ? Math.round(s.p.bestClearMs / 1000) : '',
                     '최대 콤보': safeNumber(s.p.maxCombo), '승리': safeNumber(s.p.wins), '플레이': safeNumber(s.p.plays), '최고 웨이브': safeNumber(s.p.bestWave)
                 };
@@ -2388,7 +2415,8 @@
             const logs = list.flatMap(s => gameLogsOf(s).reverse().map((g, i) => ({
                 '학번': safeText(sidByNick[s.nick] || ''), '닉네임': safeText(s.nick), '판': i + 1, '일시': g.at ? new Date(g.at).toLocaleString('ko-KR') : '',
                 '결과': g.result.replace('🏆 ', ''), '점수': g.points, '도달 레벨': g.level, '도달 웨이브': g.wave || '', '정답': g.ok, '오답': g.total - g.ok, '정답률(%)': percent(g.ok, g.total) ?? '',
-                '평균 풀이 시간(초)': g.seconds === null ? '' : Number(g.seconds.toFixed(1)), '최대 콤보': g.combo, '걸린 시간(초)': g.playMs ? Math.round(g.playMs / 1000) : ''
+                '평균 풀이 시간(초)': g.seconds === null ? '' : Number(g.seconds.toFixed(1)), '최대 콤보': g.combo, '걸린 시간(초)': g.playMs ? Math.round(g.playMs / 1000) : '',
+                ...Object.fromEntries(roomLevels().flatMap((level, l) => [[`${levelLabel(level)} 정답`, g.counts[l].ok], [`${levelLabel(level)} 오답`, g.counts[l].total - g.counts[l].ok]]))
             })));
             if (logs.length) XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(logs), '학습로그');
             XLSX.writeFile(book, `사칙연산협동디펜스_${adminRoom}_${new Date().toISOString().slice(0, 10)}.xlsx`);
