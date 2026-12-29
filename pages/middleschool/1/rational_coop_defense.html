@@ -361,7 +361,7 @@
                         <div class="col-md-3"><div class="dash-stat-box h-100 d-flex flex-column justify-content-center text-center">
                             <div class="small text-muted fw-bold mb-2">학급 평균 획득 포인트</div><div class="fs-2 fw-bold text-success" id="sum-points">-</div>
                             <div class="small text-muted fw-bold mb-2 mt-4">학급 평균 정답률</div><div class="fs-3 fw-bold text-primary" id="sum-accuracy">-</div></div></div>
-                        <div class="col-md-5"><div class="dash-stat-box h-100"><div class="small text-muted fw-bold mb-3">📊 레벨별 평균 정답률</div>
+                        <div class="col-md-5"><div class="dash-stat-box h-100"><div class="small text-muted fw-bold mb-3">📊 <span class="level-word">레벨별</span> 평균 정답률</div>
                             <div id="sum-levels" class="d-grid gap-2"></div></div></div>
                         <div class="col-md-4"><div class="dash-stat-box h-100"><div class="small text-muted fw-bold mb-3">⏱️ 평균 풀이 속도 분포</div>
                             <div id="sum-speed" class="d-grid gap-2"></div></div></div>
@@ -394,7 +394,7 @@
             <div class="modal-body d-grid gap-2">
                 <button type="button" class="btn btn-outline-success text-start p-3" data-topic="addsub"><b>덧셈·뺄셈</b><br><span class="small">정수·유리수의 덧셈과 뺄셈 · 5웨이브 (약 4분)<br>모으기: 몬스터 도감과 칭호</span></button>
                 <button type="button" class="btn btn-outline-success text-start p-3" data-topic="muldiv"><b>곱셈·나눗셈</b><br><span class="small">곱셈, 거듭제곱, 역수, 혼합 계산 · 6웨이브 (약 5분)<br>모으기: 몬스터 도감과 칭호</span></button>
-                <button type="button" class="btn btn-outline-success text-start p-3" data-topic="all"><b>정수와 유리수 총력전</b><br><span class="small">덧셈부터 사칙연산 종합까지 · 10웨이브 (약 7분)<br>모으기: 영웅 도감</span></button>
+                <button type="button" class="btn btn-outline-success text-start p-3" data-topic="all"><b>정수와 유리수 총력전</b><br><span class="small">열 종류의 문제가 섞여 나옴 · 10웨이브 (약 7분)<br>모으기: 영웅 도감</span></button>
                 <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" role="switch" id="new-room-solo">
                     <label class="form-check-label" for="new-room-solo">혼자하기 허용 <span class="small text-muted">(30초 동안 팀원이 없을 때, 나중에 바꿀 수 있어요)</span></label></div>
             </div>
@@ -417,7 +417,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button></div>
             <div class="modal-body">
                 <div id="studentModalDex" class="border-bottom mb-3 pb-3"></div>
-                <h3 class="h6 fw-bold mb-2">레벨별 누적 성적</h3>
+                <h3 class="h6 fw-bold mb-2"><span class="level-word">레벨별</span> 누적 성적</h3>
                 <div id="studentModalLevels" class="row g-2 mb-4"></div>
                 <h3 class="h6 fw-bold mb-2">학습로그</h3>
                 <div class="table-responsive" id="studentModalLog"><table class="table table-hover text-center align-middle text-nowrap small mb-0">
@@ -508,7 +508,8 @@
             muldiv: { name: '곱셈·나눗셈', waves: [
                 wave(5, 'w05_orc', 16), wave(6, 'w06_shadow_archer', 40), wave(7, 'w05_orc', 74, 'w07_power_golem'),
                 wave(8, 'w08_reciprocal_drake', 113), wave(9, 'w09_dark_knight', 157), wave(10, 'w09_dark_knight', 196, 'w10_demon_king', true)] },
-            all: { name: '정수와 유리수 총력전', waves: [
+            // mixed: 레벨 없이 열 종류를 섞어 냅니다 (모의 실험: 보통 학생이 혼자 할 때 승률 약 75%)
+            all: { name: '정수와 유리수 총력전', mixed: true, waves: [
                 wave(1, 'w01_slime', 16), wave(2, 'w02_goblin', 38), wave(3, 'w03_skeleton', 74),
                 wave(4, 'w02_goblin', 109, 'w04_sign_wizard'), wave(5, 'w05_orc', 148), wave(6, 'w06_shadow_archer', 191),
                 wave(7, 'w05_orc', 239, 'w07_power_golem'), wave(8, 'w08_reciprocal_drake', 291),
@@ -918,24 +919,30 @@
             }
             return { level, html, answer, hint, isTrap };
         }
-        // ── 학생별 문제 레벨 ── 웨이브와 상관없이 본인이 이번 판에서 맞힌 개수로 오르고, 새 팀을 만나면 Lv.1부터 시작합니다 (덧셈·뺄셈 10개, 곱셈·나눗셈 5개마다)
+        // ── 학생별 문제 레벨 ── 웨이브와 상관없이 본인이 이번 판에서 맞힌 개수로 오르고, 새 팀을 만나면 Lv.1부터 시작합니다 (덧셈·뺄셈 10개, 곱셈·나눗셈 5개마다. 총력전은 레벨이 없습니다)
+        const isMixed = (topicMode) => !!topicOf(topicMode).mixed;
         const levelNeed = (level) => level <= 4 ? 10 : 5;
         /** @returns {{ index, level, count, need }} index 는 0부터, count/need 는 이 레벨에서 맞힌 수와 다음 레벨까지 필요한 수 (마지막 레벨은 need 0) */
         function levelProgress(topicMode, solved) {
             const levels = levelsOf(topicMode);
+            if (isMixed(topicMode)) return { index: 0, level: levels[0], count: solved, need: 0 };
             let index = 0, count = Math.max(0, solved);
             while (index < levels.length - 1 && count >= levelNeed(levels[index])) count -= levelNeed(levels[index++]);
             return { index, level: levels[index], count, need: index < levels.length - 1 ? levelNeed(levels[index]) : 0 };
         }
-        /** 지금 레벨 60%, 앞 레벨 복습 40% */
-        function pickLevel(topicMode, solved) {
+        /** 지금 레벨 60%, 앞 레벨 복습 40%. 총력전은 카드 더미(deck)를 섞어 10문제마다 열 종류를 한 번씩 냅니다 */
+        function pickLevel(topicMode, solved, deck = []) {
+            if (isMixed(topicMode)) {
+                if (!deck.length) deck.push(...shuffle(levelsOf(topicMode)));
+                return deck.pop();
+            }
             const { index, level } = levelProgress(topicMode, solved);
             return index > 0 && Math.random() < 0.4 ? levelsOf(topicMode)[randomInt(0, index - 1)] : level;
         }
 
-        // ── 성취수준 ── 본인이 맞힌 문제로만 판정합니다 (팀 승패·웨이브는 쓰지 않음)
+        // ── 성취수준 ── 본인이 맞힌 문제로만 판정합니다 (팀 승패·웨이브는 쓰지 않음). 레벨이 없는 총력전에서는 쓰지 않습니다
         const TOP_LEVEL_NEED = 4;                        // 상 기준 레벨 이상의 문제를 이만큼 맞히면 상
-        const topLevelOf = (topicMode) => topicMode === 'muldiv' ? 5 : levelsOf(topicMode).length;      // 상 기준: 곱셈·나눗셈은 Lv.5부터, 나머지는 마지막 레벨
+        const topLevelOf = (topicMode) => topicMode === 'muldiv' ? 5 : levelsOf(topicMode).length;      // 상 기준: 곱셈·나눗셈은 Lv.5(곱·나 혼합)부터, 덧셈·뺄셈은 마지막 Lv.4
         /**
          * 하: 앞쪽 절반 레벨 (덧셈·뺄셈 Lv.1~2) / 중: 뒤쪽 절반 레벨 / 상: 기준 레벨(topLevelOf)에 도달해 그 레벨 이상의 문제를 4개 이상 맞힘
          * counts: [{ level, ok, total }] 쉬운 레벨부터 (여러 판의 합), reached: 가장 높이 도달한 레벨 (1부터)
@@ -1059,6 +1066,7 @@
         let unsubMe = null, unsubRoom = [], unsubWaiting = null, unsubTeamPtr = null, unsubTeam = null;
         let waitersCache = {}, isMatching = false, recentTeammates = null;      // recentTeammates: 최근 2판의 팀원 (addRecent)
         let currentTeamId = null, team = null, lastEventSeq = 0, isTicking = false, isSpending = false;
+        let questionDeck = [];             // 총력전에서 이번에 낼 문제 종류
         let question = null, typed = '', combo = 0, wrongCount = 0, questionAt = 0, isLocked = false;
         let run = null;                    // 이번 판에 내가 푼 것. 웨이브가 바뀔 때와 판이 끝날 때만 DB에 저장합니다
         let savedRecord = null;            // DB에 저장된 내 기록 (run 은 빠져 있음)
@@ -1141,7 +1149,7 @@
                 { src: `${ASSETS}/guide/1_match.gif`, alt: '팀원을 찾아 세 명이 한 팀이 되는 모습', title: '1. 팀 찾기',
                   desc: '방에 들어오면 자동으로 3명이 한 팀이 됩니다. 30초 동안 3명이 모이지 않으면 2명이 시작해요. 화면을 켠 채로 기다리세요.' },
                 { src: `${ASSETS}/guide/2_points.gif`, alt: '문제를 풀어 포인트를 얻고 문제 레벨이 오르며, 틀리면 힌트가 나오는 모습', title: '2. 계산해서 포인트 모으기',
-                  desc: '연속으로 맞히거나 빨리 풀면 포인트를 더 많이 받아요. 틀리면 몬스터가 1마리 더 나옵니다. 분수는 -1/6처럼 기약분수로 입력하세요. 맞힌 개수가 쌓이면 문제 레벨이 올라가요. 새 팀을 만나면 Lv.1부터 다시 시작합니다.' },
+                  desc: '연속으로 맞히거나 빨리 풀면 포인트를 더 많이 받아요. 틀리면 몬스터가 1마리 더 나옵니다. 분수는 -1/6처럼 기약분수로 입력하세요. 맞힌 개수가 쌓이면 문제 레벨이 올라가고, 새 팀을 만나면 Lv.1부터 다시 시작해요. 총력전은 레벨 없이 모든 종류의 문제가 섞여 나옵니다.' },
                 { src: `${ASSETS}/guide/3_summon.gif`, alt: '역할이 다른 영웅을 소환하고 합성한 뒤 강화하는 모습', title: '3. 영웅 소환과 강화',
                   desc: '30P로 영웅을 소환하면 자동으로 공격합니다. 같은 영웅 3명이 모이면 더 강한 영웅으로 합쳐져요. ⚔️는 앞의 몬스터부터, 💥는 4마리를 한꺼번에, 🎯는 보스를 더 세게 공격합니다. 30P 강화는 팀 전체의 공격력을 15%씩 올립니다.' },
                 { src: `${ASSETS}/guide/4_meteor.gif`, alt: '팀원 세 명이 포인트를 내서 메테오가 떨어지는 모습', title: '4. 합동 메테오',
@@ -1468,7 +1476,7 @@
             lastEventSeq = team.seq;
             const teammates = team.order.filter(n => n !== currentUser);
             recentTeammates = addRecent(recentTeammates, teammates);
-            combo = 0;
+            combo = 0; questionDeck = [];
             idsAtStart = knownIds;
             openRun(teamId);
             bootstrap.Modal.getInstance($('dexModal'))?.hide();      // 도감을 보던 중이면 닫고 바로 시작
@@ -1808,10 +1816,10 @@
         const myLevel = () => levelProgress(roomSettings.topicMode, run.o);      // 이번 판에서 맞힌 개수로
         function renderLevelBadge() {
             const { index, count, need } = myLevel();
-            $('level-badge').textContent = `Lv.${index + 1}${need ? ` ${count}/${need}` : ''}`;
+            $('level-badge').textContent = isMixed(team.topicMode) ? `맞힌 문제 ${count}개` : `Lv.${index + 1}${need ? ` ${count}/${need}` : ''}`;
         }
         function nextQuestion() {
-            question = makeQuestion(pickLevel(team.topicMode, run.o));
+            question = makeQuestion(pickLevel(team.topicMode, run.o, questionDeck));
             renderLevelBadge();
             typed = ''; wrongCount = 0; isLocked = false; questionAt = Date.now();
             $('question-box').innerHTML = `${question.html} = ?`;
@@ -2098,12 +2106,12 @@
         // ── 결과 ──
         /** 이 방에서 지금까지 푼 레벨별 정답률 (본인 화면에만). 아직 풀지 않은 레벨은 - 입니다 */
         function myLevelRates() {
-            const levels = levelsOf(roomSettings.topicMode);
+            const levels = levelsOf(roomSettings.topicMode), isMixedRoom = isMixed(roomSettings.topicMode);
             const cells = levels.map((level, i) => {
                 const row = myRecord?.levels?.[`L${level}`] || {}, ok = safeNumber(row.o), total = ok + safeNumber(row.x);
-                return `<div><div class="small text-muted">Lv.${i + 1}<br>${LEVELS[level].short}</div><b class="${total ? '' : 'text-muted'}">${total ? `${Math.round(ok / total * 100)}%` : '-'}</b></div>`;
+                return `<div><div class="small text-muted">${isMixedRoom ? '' : `Lv.${i + 1}<br>`}${LEVELS[level].short}</div><b class="${total ? '' : 'text-muted'}">${total ? `${Math.round(ok / total * 100)}%` : '-'}</b></div>`;
             }).join('');
-            return `<div class="my-rates mb-3"><div class="small fw-bold mb-1">내 레벨별 누적 정답률</div>
+            return `<div class="my-rates mb-3"><div class="small fw-bold mb-1">내 ${isMixedRoom ? '문제 종류별' : '레벨별'} 누적 정답률</div>
                 <div class="my-rates-grid" style="--columns:${levels.length > 6 ? 5 : levels.length > 4 ? 3 : 4}">${cells}</div></div>`;
         }
 
@@ -2340,7 +2348,9 @@
         const percent = (ok, total) => total ? Math.round(ok / total * 100) : null;
         const percentText = (ok, total) => total ? `${percent(ok, total)}%` : '-';
         const roomLevels = () => levelsOf(adminSettings.topicMode);
-        const levelLabel = (level) => `Lv.${roomLevels().indexOf(level) + 1} ${LEVELS[level].short}`;
+        const levelLabel = (level) => `${isMixed(adminSettings.topicMode) ? '' : `Lv.${roomLevels().indexOf(level) + 1} `}${LEVELS[level].short}`;
+        /** 레벨이 있는 방에서만 쓰는 칸 (총력전은 성취수준과 레벨이 없습니다) */
+        const levelOnly = (...items) => isMixed(adminSettings.topicMode) ? [] : items;
         const levelCount = (p, level) => {
             const row = p?.levels?.[`L${level}`] || {};
             return { ok: safeNumber(row.o), total: safeNumber(row.o) + safeNumber(row.x) };
@@ -2408,6 +2418,8 @@
             $('toggle-solo').checked = adminSettings.allowSolo === true;
             $('admin-topic').textContent = `📘 ${topicOf(adminSettings.topicMode).name}`;
 
+            document.querySelectorAll('.level-word').forEach(el => { el.textContent = isMixed(adminSettings.topicMode) ? '문제 종류별' : '레벨별'; });
+
             // 학급 요약
             const tried = list.filter(s => s.total);
             const scored = list.filter(s => s.best);               // 학생마다 최고 점수로 평균 (원본 두 게임과 같음)
@@ -2430,9 +2442,9 @@
                     escapeHtml(sidByNick[s.nick] || '-'),
                     `${i === 0 && s.points ? '👑 ' : ''}${escapeHtml(s.nick)}`,
                     wave ? `<span class="badge fs-6 ${wave.tone}">${wave.text}</span>` : '-',
-                    s.total ? `<span class="badge fs-6 ${grade.badge}">${grade.label}</span>` : '-',
+                    ...levelOnly(s.total ? `<span class="badge fs-6 ${grade.badge}">${grade.label}</span>` : '-'),
                     s.best ? `${s.best.toLocaleString()}P` : '-',
-                    s.total ? `<span class="badge bg-success">Lv.${s.top}</span>` : '-',
+                    ...levelOnly(s.total ? `<span class="badge bg-success">Lv.${s.top}</span>` : '-'),
                     ...roomLevels().map(level => levelCell(levelCount(s.p, level))),
                     secondsText(averageSeconds(s.p)),
                     playStatusCell(s.p, s.p.plays, now),          // 접속 상태 → 끊긴 지 30분이 지나면 플레이 횟수
@@ -2445,7 +2457,7 @@
 
         /** 바뀐 칸만 고칩니다. 표를 통째로 다시 그리면 누르는 순간 [강퇴] 버튼이 사라져 눌리지 않습니다. */
         /** [열 이름, 칸 모양]. 레벨 열은 방의 출제 범위만큼 생깁니다 */
-        const playerColumns = () => [['학번', 'col-studentid fw-bold text-secondary'], ['닉네임', 'fw-bold'], ['웨이브', ''], ['종합 성취수준', ''], ['최고 획득포인트', 'fw-bold text-success'], ['레벨', ''],
+        const playerColumns = () => [['학번', 'col-studentid fw-bold text-secondary'], ['닉네임', 'fw-bold'], ['웨이브', ''], ...levelOnly(['종합 성취수준', '']), ['최고 획득포인트', 'fw-bold text-success'], ...levelOnly(['레벨', '']),
             ...roomLevels().map(level => [levelLabel(level).replace(' ', '<br>'), '']), ['평균 풀이 시간', ''], ['플레이', ''], ['관리', '']];
         /** 아직 한 문제도 풀지 않은 레벨은 0%가 아니라 - 입니다 */
         const levelCell = ({ ok, total }) => total ? `<b>${percentText(ok, total)}</b>` : '<span class="text-muted">-</span>';
@@ -2505,11 +2517,11 @@
                 return `<div class="col-6 col-md-3"><div class="level-card"><div class="small text-muted fw-bold">${levelLabel(level)}</div>
                     <div class="fs-4 fw-bold">${percentText(c.ok, c.total)}</div><div class="small text-muted">${c.ok}맞 / ${c.total - c.ok}틀</div></div></div>`;
             }).join('');
-            const headHtml = ['일시', '획득 포인트', '레벨', ...roomLevels().map(level => levelLabel(level).replace(' ', '<br>')), '평균 풀이 시간'].map(name => `<th>${name}</th>`).join('');
+            const headHtml = ['일시', '획득 포인트', ...levelOnly('레벨'), ...roomLevels().map(level => levelLabel(level).replace(' ', '<br>')), '평균 풀이 시간'].map(name => `<th>${name}</th>`).join('');
             if ($('studentModalLogHead').renderedHtml !== headHtml) $('studentModalLogHead').innerHTML = $('studentModalLogHead').renderedHtml = headHtml;
             const logHtml = gameLogsOf(s).map(g => `<tr><td>${g.at ? new Date(g.at).toLocaleString('ko-KR') : '-'}</td><td class="fw-bold text-primary">${g.points}P</td>
-                <td>${g.top ? `<span class="badge bg-success">Lv.${g.top}</span>` : '-'}</td>
-                ${g.counts.map(c => `<td>${c.total ? `<b>${percentText(c.ok, c.total)}</b>` : '-'}</td>`).join('')}<td>${secondsText(g.seconds)}</td></tr>`).join('') || `<tr><td colspan="${4 + roomLevels().length}" class="text-muted py-3">아직 학습로그가 없습니다.</td></tr>`;
+                ${levelOnly(`<td>${g.top ? `<span class="badge bg-success">Lv.${g.top}</span>` : '-'}</td>`).join('')}
+                ${g.counts.map(c => `<td>${c.total ? `<b>${percentText(c.ok, c.total)}</b>` : '-'}</td>`).join('')}<td>${secondsText(g.seconds)}</td></tr>`).join('') || `<tr><td colspan="${3 + levelOnly(1).length + roomLevels().length}" class="text-muted py-3">아직 학습로그가 없습니다.</td></tr>`;
             if ($('studentModalLogBody').renderedHtml !== logHtml) $('studentModalLogBody').innerHTML = $('studentModalLogBody').renderedHtml = logHtml;
             const dex = getCollection(adminSettings.topicMode, s.p), box = $('studentModalDex');
             const html = `<div class="fw-bold small mb-1">📖 ${dex.type === 'hero' ? '영웅' : '몬스터'} 도감 ${dex.items.filter(i => i.isFound).length}/${dex.items.length}</div>
@@ -2527,19 +2539,19 @@
             // 닉네임이 =, +, -, @ 로 시작하면 엑셀이 수식으로 읽지 않게 합니다
             const safeText = (v) => /^[=+\-@]/.test(v) ? `'${v}` : v;
             // 화면(참가자 표, 학습로그)에 있는 열만 같은 순서로 담습니다. 비율과 시간은 계산하기 쉽게 숫자로 넣습니다
-            const now = serverNow(), hasStudentId = list.some(s => sidByNick[s.nick]);
+            const now = serverNow(), hasLevels = !isMixed(adminSettings.topicMode), hasStudentId = list.some(s => sidByNick[s.nick]);
             const textOf = (html) => new DOMParser().parseFromString(html, 'text/html').body.textContent.trim();
             const whoIs = (s) => ({ ...(hasStudentId && { '학번': sidByNick[s.nick] ? safeText(sidByNick[s.nick]) : '-' }), '닉네임': safeText(s.nick) });
             const ratesOf = (counts) => Object.fromEntries(roomLevels().map((level, i) => [`${levelLabel(level)} 정답률(%)`, percent(counts[i].ok, counts[i].total) ?? '-']));
             const secondsOf = (sec) => ({ '평균 풀이 시간(초)': sec === null ? '-' : Number(sec.toFixed(1)) });
             const rows = list.map(s => ({
-                ...whoIs(s), '웨이브': waveStatus(s.id, s.p, now)?.text || '-', '종합 성취수준': s.total ? achievementOf(s).label : '-',
-                '최고 획득포인트': s.best || '-', '레벨': s.total ? `Lv.${s.top}` : '-', ...ratesOf(roomLevels().map(level => levelCount(s.p, level))),
+                ...whoIs(s), '웨이브': waveStatus(s.id, s.p, now)?.text || '-', ...(hasLevels && { '종합 성취수준': s.total ? achievementOf(s).label : '-' }),
+                '최고 획득포인트': s.best || '-', ...(hasLevels && { '레벨': s.total ? `Lv.${s.top}` : '-' }), ...ratesOf(roomLevels().map(level => levelCount(s.p, level))),
                 ...secondsOf(averageSeconds(s.p)), '플레이': textOf(playStatusCell(s.p, s.p.plays, now))
             }));
             const logs = list.flatMap(s => gameLogsOf(s).map(g => ({
                 ...whoIs(s), '일시': g.at ? new Date(g.at).toLocaleString('ko-KR') : '-', '획득 포인트': g.points,
-                '레벨': g.top ? `Lv.${g.top}` : '-', ...ratesOf(g.counts), ...secondsOf(g.seconds)
+                ...(hasLevels && { '레벨': g.top ? `Lv.${g.top}` : '-' }), ...ratesOf(g.counts), ...secondsOf(g.seconds)
             })));
             const book = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(hasStudentId ? studentIdSort.sort(rows, row => row['학번'].replace(/^-$/, '')) : rows), '협동 디펜스');
