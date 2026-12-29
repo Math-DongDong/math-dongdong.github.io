@@ -769,6 +769,39 @@
             return 0;
         }
 
+        // 최근 팀원 피하기 (정수 할리갈리와 같은 방식). 최근 2판을 글자 하나로 저장합니다: '직전 팀원/직전 팀원//그전 팀원' ('/'는 닉네임에 쓸 수 없는 글자)
+        const RECENT_TEAMS = 2;
+        const REMATCH_DELAY = {            // 겹침(없음 · 일부 · 모두 직전 팀원)에 따라 새 친구를 더 기다리는 시간
+            3: [0, 8000, 20000], 2: [0, 0, 10000], 1: [0, 0, 0]
+        };
+        /** 예전 기록은 직전 팀원의 배열입니다 */
+        const parseRecent = (saved) => (typeof saved === 'string' ? saved.split('//').map(group => group.split('/')) : [Object.values(saved || {})])
+            .map(group => group.filter(Boolean)).filter(group => group.length);
+        function addRecent(saved, mates) {
+            const groups = parseRecent(saved).map(group => group.sort().join('/'));
+            if (!mates.length) return groups.join('//');         // 혼자 한 판은 세지 않습니다
+            const latest = [...mates].sort().join('/');
+            return [latest, ...groups.filter(group => group !== latest)].slice(0, RECENT_TEAMS).join('//');
+        }
+        /** leader 를 포함해 size 명을 고릅니다. 서로 최근에 만난 사이가 가장 적은 조합을 찾고, 같으면 무작위입니다. */
+        function pickGroup(leader, candidates, size, recentOf) {
+            const metAt = (a, b) => {      // 0: 직전 판, 1: 그전 판, -1: 최근에 만난 적 없음
+                const found = [[a, b], [b, a]].map(([x, y]) => parseRecent(recentOf(x)).findIndex(group => group.includes(y))).filter(i => i >= 0);
+                return found.length ? Math.min(...found) : -1;
+            };
+            const pool = shuffle(candidates);
+            const groups = size === 1 ? [[leader]] : size === 2 ? pool.map(a => [leader, a])
+                : pool.flatMap((a, i) => pool.slice(i + 1).map(b => [leader, a, b]));
+            let best = null;
+            groups.forEach(members => {
+                const met = members.flatMap((a, i) => members.slice(i + 1).map(b => metAt(a, b)));
+                const score = met.reduce((sum, at) => sum + (at === 0 ? 3 : at > 0 ? 1 : 0), 0);
+                if (best && best.score <= score) return;
+                best = { members, score, overlap: score === 0 ? 0 : met.every(at => at === 0) ? 2 : 1 };
+            });
+            return best;
+        }
+
         // ── 문제 ── 옛 덧셈·뺄셈(1~4), 곱셈·나눗셈(5~10) 게임의 출제 규칙을 그대로 옮겼습니다
         function gcd(a, b) {
             a = Math.abs(a); b = Math.abs(b);
@@ -1024,7 +1057,7 @@
         let roomSettings = {};
         let heartbeatTimer = null, waitingTimer = null, gameTimer = null, finaleTimer = null, frameId = 0, wakeLock = null;
         let unsubMe = null, unsubRoom = [], unsubWaiting = null, unsubTeamPtr = null, unsubTeam = null;
-        let waitersCache = {}, isMatching = false, lastTeammates = [];
+        let waitersCache = {}, isMatching = false, recentTeammates = null;      // recentTeammates: 최근 2판의 팀원 (addRecent)
         let currentTeamId = null, team = null, lastEventSeq = 0, isTicking = false, isSpending = false;
         let question = null, typed = '', combo = 0, wrongCount = 0, questionAt = 0, isLocked = false;
         let run = null;                    // 이번 판에 내가 푼 것. 웨이브가 바뀔 때와 판이 끝날 때만 DB에 저장합니다
@@ -1087,6 +1120,7 @@
             try {
                 await armPlayerDisconnect();
                 await beat();
+                if (currentTeamId) markInGame();
                 if (currentTeamId && team?.phase === 'playing') {
                     await returnToTeam(currentTeamId);
                     showToast('다시 연결되었어요!');
@@ -1153,12 +1187,12 @@
                             if (!ok) { nickname = rerollRoomNickname(code, nickname); continue; }
                         }
                         previousTeamId = p.currentTeam || null;
-                        lastTeammates = Object.values(p.lastTeammates || {});
+                        recentTeammates = p.lastTeammates || null;
                         await update(pRef, {
                             status: 'online', lastHeartbeat: serverTimestamp(), sessionId: localSessionId, deviceId: myDevice
                         });
                     } else {
-                        lastTeammates = [];
+                        recentTeammates = null;
                         await set(pRef, {
                             nickname, status: 'online', earnedPoints: 0, solved: 0, wrong: 0, maxCombo: 0, plays: 0, wins: 0,
                             lastHeartbeat: serverTimestamp(), joinedAt: serverTimestamp(), sessionId: localSessionId, deviceId: myDevice
@@ -1281,8 +1315,8 @@
         }
         async function beat() {
             await changePlayer(p => { p.lastHeartbeat = serverNow(); p.status = document.hidden ? 'away' : 'online'; });
-            if (!isKicked && currentRoom && isQueued) {
-                update(waitRef(), { alive: serverTimestamp(), visible: !document.hidden }).catch(() => { });
+            if (!isKicked && currentRoom && (isQueued || currentTeamId)) {
+                update(waitRef(), { alive: serverTimestamp(), visible: isQueued && !document.hidden }).catch(() => { });
             }
         }
 
@@ -1335,10 +1369,16 @@
         async function joinQueue() {
             await set(waitRef(), {
                 ts: serverTimestamp(), alive: serverTimestamp(), visible: !document.hidden,
-                last: lastTeammates.length ? lastTeammates : null, title: titleName(myRecord?.title) ? myRecord.title : null
+                last: recentTeammates || null, title: titleName(myRecord?.title) ? myRecord.title : null
             });
             isQueued = true;
             onDisconnect(waitRef()).remove().catch(() => { });
+        }
+
+        /** 게임 중에는 visible: false 로 남겨, 팀에 뽑히지는 않지만 '곧 돌아올 친구'로 보이게 합니다. 끊기면 지워집니다. */
+        function markInGame() {
+            onDisconnect(waitRef()).remove().catch(() => { });
+            set(waitRef(), { ts: serverTimestamp(), alive: serverTimestamp(), visible: false }).catch(() => { });
         }
 
         // ④ 화면을 보고 있고(visible) 생존 신호가 신선한(alive) 사람만 활성 대기자입니다.
@@ -1348,18 +1388,23 @@
         }
         const activeWaiters = (waiters) => Object.keys(waiters).filter(k => isActiveWaiter(waiters[k]))
             .sort((a, b) => safeNumber(waiters[a].ts) - safeNumber(waiters[b].ts));
+        /** 게임 중이거나 잠시 화면을 끈 친구가 있는지. 없으면 새 친구를 더 기다릴 이유가 없습니다. */
+        const hasPlayersOutsideQueue = () => Object.values(waitersCache)
+            .some(w => w.visible !== true && serverNow() - safeNumber(w.alive) < WAITER_STALE_MS);
         /** 팀을 찾은 시간 */
         const searchedMs = (w) => serverNow() - safeNumber(w?.ts);
 
         function updateWaitingMessage() {
             if ($('waiting-section').style.display !== 'block') return;
             const active = activeWaiters(waitersCache);
-            $('waiting-count').textContent = `대기 중: ${Object.keys(waitersCache).length}명`;
-            const left = active.length ? Math.max(0, Math.ceil((WAIT_LIMIT_MS - searchedMs(waitersCache[active[0]])) / 1000)) : 0;
+            $('waiting-count').textContent = `대기 중: ${Math.max(1, active.length)}명`;
+            const waitedMs = active.length ? searchedMs(waitersCache[active[0]]) : 0;
+            const left = active.length ? Math.max(0, Math.ceil((WAIT_LIMIT_MS - waitedMs) / 1000)) : 0;
             let text = '팀을 만드는 중…';
             if (active.length <= 1 && roomSettings.allowSolo) text = left ? `팀원을 찾는 중… ${left}초 뒤 아무도 없으면 혼자 시작해요.` : '혼자 시작하는 중…';
             else if (active.length <= 1) text = '팀원을 찾는 중… 친구가 들어오면 시작해요.';
             else if ((active.length === 2 || active.length === 4) && left) text = `팀원을 더 찾는 중… ${left}초 뒤 2인 팀으로 시작해요.`;
+            else if (waitedMs > (active.length === 2 || active.length === 4 ? WAIT_LIMIT_MS : 0) + 1500) text = '새로운 친구를 찾는 중이에요. 곧 시작해요!';
             $('waiting-message').textContent = text;
         }
 
@@ -1375,11 +1420,10 @@
                 const size = teamSizeFor(active.length, searchedMs(w[currentUser]), roomSettings.allowSolo === true, WAIT_LIMIT_MS);
                 if (!size) return;
 
-                // 직전 팀원을 되도록 피합니다.
-                const others = active.slice(1);
-                const metBefore = (n) => lastTeammates.includes(n) || Object.values(w[n].last || {}).includes(currentUser);
-                const picked = [...shuffle(others.filter(n => !metBefore(n))), ...shuffle(others.filter(metBefore))].slice(0, size - 1);
-                const members = [currentUser, ...picked];
+                // 최근 팀원을 피합니다. 겹치면 잠시 더 기다렸다가, 그래도 없으면 그대로 시작합니다.
+                const { members, overlap } = pickGroup(currentUser, active.slice(1), size, n => w[n].last);
+                const baseWaitMs = size === 3 ? 0 : WAIT_LIMIT_MS;
+                if (searchedMs(w[currentUser]) < baseWaitMs + REMATCH_DELAY[size][overlap] && hasPlayersOutsideQueue()) return;
 
                 // ③ 매칭 잠금
                 const lock = await runTransaction(lockRef, (cur) => {
@@ -1402,7 +1446,7 @@
                 members.forEach(nick => {
                     updates[`waiting/${nick}`] = null;
                     updates[`players/${nick}/currentTeam`] = teamId;
-                    updates[`players/${nick}/lastTeammates`] = members.filter(n => n !== nick);
+                    updates[`players/${nick}/lastTeammates`] = addRecent(fresh[nick].last, members.filter(n => n !== nick));
                 });
                 await update(ref(db, `rooms/${currentRoom}`), updates);
                 lockHeld = false;
@@ -1422,7 +1466,8 @@
             currentTeamId = teamId;
             team = firstTeam;
             lastEventSeq = team.seq;
-            lastTeammates = team.order.filter(n => n !== currentUser);
+            const teammates = team.order.filter(n => n !== currentUser);
+            recentTeammates = addRecent(recentTeammates, teammates);
             combo = 0;
             idsAtStart = knownIds;
             openRun(teamId);
@@ -1432,8 +1477,7 @@
             if (unsubWaiting) { unsubWaiting(); unsubWaiting = null; }
             if (unsubTeamPtr) { unsubTeamPtr(); unsubTeamPtr = null; }
             isQueued = false;
-            onDisconnect(waitRef()).cancel().catch(() => { });
-            remove(waitRef()).catch(() => { });
+            markInGame();
 
             $('game-cover').classList.add('d-none');
             $('monsters').innerHTML = ''; $('fx').innerHTML = ''; monsterNodes.clear();
@@ -1441,7 +1485,7 @@
             keepScreenOn();
             nextQuestion();
             armAwayMark(teamId);
-            const mates = lastTeammates.map(n => `${titleName(team.titles[n]) ? `[${titleName(team.titles[n])}] ` : ''}${shortName(n)}`).join(' · ');
+            const mates = teammates.map(n => `${titleName(team.titles[n]) ? `[${titleName(team.titles[n])}] ` : ''}${shortName(n)}`).join(' · ');
             showToast(mates ? `🤝 ${mates}와(과) 한 팀! 30P로 첫 영웅을 소환하세요` : '혼자 도전! 30P로 첫 영웅을 소환하세요', 3500);
 
             unsubTeam = onValue(teamRef(teamId), (snap) => {
