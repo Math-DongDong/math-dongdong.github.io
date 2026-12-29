@@ -15,8 +15,6 @@
                 {
                     "title": "중1 수학",
                     "items": [
-                        { "name": "덧셈, 뺄셈", "path": "pages/middleschool/1/plus_minus.html" },
-                        { "name": "곱셈, 나눗셈", "path": "pages/middleschool/1/multiply_divide.html" },
                         { "name": "사칙연산 협동 디펜스", "path": "pages/middleschool/1/rational_coop_defense.html" },
                         { "name": "생각을 읽는 마법구슬", "path": "pages/middleschool/1/read_mind.html" },
                         { "name": "좌표평면 오목", "path": "pages/middleschool/1/gridgomoku.html" },
