@@ -1634,7 +1634,8 @@
             }
 
             $('admin-players-tbody').innerHTML = list
-                .sort((a, b) => (a[1].joinedAt ?? Infinity) - (b[1].joinedAt ?? Infinity))
+                .sort((a, b) => safeNumber(b[1].wins) - safeNumber(a[1].wins)
+                    || (a[1].joinedAt ?? Infinity) - (b[1].joinedAt ?? Infinity))
                 .map(([id, p]) => {
                     const nick = p.nickname || id;
                     const isOnline = heartbeatStatus(p, { now }).key === 'online';
@@ -1643,14 +1644,11 @@
                     if (rawMatch?.status === 'playing' && Array.isArray(rawMatch.playerOrder)) {
                         const m = normalizeMatch(structuredClone(rawMatch));
                         const modeTag = m.playerMode === '3p' ? (m.useCenterCard ? '3→2인' : '3인') : '2인';
-                        const myCards = m.eliminated[nick] ? '탈락' : `${cardCount(m, nick)}장`;
                         const vs = m.playerOrder.filter(n => n !== nick).map(n =>
-                            `${escapeHtml(n)}(${m.eliminated[n] ? '탈락' : `${cardCount(m, n)}장`})`).join(', ');
-                        const turnNow = m.playerOrder[m.turnIndex] === nick ? '내 차례' : `${escapeHtml(m.playerOrder[m.turnIndex] || '-')} 차례`;
+                            `${escapeHtml(n)}${m.eliminated[n] ? ' (탈락)' : ''}`).join(', ');
                         const centerInfo = m.useCenterCard ? ` · 중앙 ${cardText(safeNumber(m.centerCard))}` : '';
                         doing = `<span class="badge bg-light text-dark border me-1">${modeTag}</span>` +
-                            `<span class="text-primary fw-bold">${myCards}</span> vs ${vs}` +
-                            `<div class="small text-muted">${turnNow}${centerInfo}</div>`;
+                            `${m.eliminated[nick] ? '<span class="text-muted">탈락 · </span>' : ''}vs ${vs}${centerInfo}`;
                     }
                     const ok = safeNumber(p.bellSuccess), fail = safeNumber(p.bellFail);
                     return `<tr>
