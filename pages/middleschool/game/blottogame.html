@@ -186,6 +186,46 @@
         </div>
     </div>
 
+    <!-- 새 게임 방 설정 모달 -->
+    <div class="modal fade" id="create-room-modal" tabindex="-1" aria-labelledby="create-room-modal-title"
+        aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered">
+            <form class="modal-content rounded-4 border-0 shadow" id="create-room-form" novalidate>
+                <div class="modal-header border-0 pb-0">
+                    <h5 class="modal-title fw-bold" id="create-room-modal-title">⚙️ 게임 설정</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small mb-3">참여 인원 제한은 없습니다. 학생들이 모두 모인 뒤
+                        <b>[게임 시작]</b>을 누르면 1라운드가 시작됩니다.</p>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold" for="setting-soldiers">1인(모둠)당 병사 수</label>
+                        <input type="number" id="setting-soldiers" class="form-control" value="200" min="10"
+                            max="1000" inputmode="numeric" required>
+                        <div class="invalid-feedback">10~1000 사이의 정수를 입력하세요.</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold" for="setting-rounds">총 라운드 수</label>
+                        <input type="number" id="setting-rounds" class="form-control" value="7" min="1" max="20"
+                            inputmode="numeric" required>
+                        <div class="invalid-feedback">1~20 사이의 정수를 입력하세요.</div>
+                    </div>
+                    <div>
+                        <label class="form-label fw-bold" for="setting-memo">메모 <span
+                                class="text-muted small fw-normal">(선택)</span></label>
+                        <input type="text" id="setting-memo" class="form-control" placeholder="예: 1반, 2교시"
+                            maxlength="40" autocomplete="off">
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-secondary rounded-3 px-4" data-bs-dismiss="modal">취소</button>
+                    <button type="submit" id="btn-confirm-create" class="btn btn-primary rounded-3 px-4 fw-bold">방
+                        만들기</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- 상단 네비게이션바 공통 스크립트 -->
     <div id="navbar-placeholder"></div>
     <script src="../../../js/navbar.js"></script>
@@ -215,34 +255,10 @@
             <script src="../../../js/dashboard-header.js?v=4.2" data-title="블로토 게임 대시보드" data-export="false"
                 data-pin-reset="false" data-select-id="admin-room-select"></script>
 
-            <div class="row g-4" id="admin-settings-area" style="display: none;">
-                <div class="col-12">
-                    <div class="card shadow-sm border-0 rounded-4 p-4">
-                        <h5 class="fw-bold mb-3">⚙️ 게임 설정</h5>
-                        <p class="text-muted small mb-3">참여 인원 제한은 없습니다. 방을 만들면 학생들이 자유롭게 입장해 대기하고,
-                            모두 모인 뒤 <b>[게임 시작]</b>을 누르면 1라운드가 시작됩니다.</p>
-                        <div class="row g-3 align-items-end">
-                            <div class="col-md-3">
-                                <label class="form-label" for="setting-soldiers">1인(모둠)당 병사 수</label>
-                                <input type="number" id="setting-soldiers" class="form-control" value="200" min="10"
-                                    max="1000">
-                            </div>
-                            <div class="col-md-3">
-                                <label class="form-label" for="setting-rounds">총 라운드 수</label>
-                                <input type="number" id="setting-rounds" class="form-control" value="7" min="1"
-                                    max="20">
-                            </div>
-                            <div class="col-md-3">
-                                <label class="form-label" for="setting-memo">메모 <span class="text-muted small">(선택)</span></label>
-                                <input type="text" id="setting-memo" class="form-control" placeholder="예: 1반, 2교시" maxlength="40">
-                            </div>
-                            <div class="col-md-3">
-                                <button id="btn-confirm-create" class="btn btn-success w-100 fw-bold">새 게임 방
-                                    만들기</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+            <!-- 선택된 방이 없을 때의 안내 -->
+            <div class="card shadow-sm border-0 rounded-4 p-5 text-center text-muted" id="admin-empty-area"
+                style="display: none;">
+                <p class="mb-0">위에서 방을 선택하거나 <b>[새로운 방 만들기]</b>를 눌러주세요.</p>
             </div>
 
             <div class="row g-4 mt-2" id="admin-board-area" style="display: none;">
@@ -710,7 +726,7 @@
                 sectionLanding.classList.remove('active-section');
                 sectionAdmin.classList.add('active-section');
                 navRoomInfo.textContent = '대시보드 (관리자)';
-                $('admin-settings-area').style.display = 'block';
+                $('admin-empty-area').style.display = 'block';
                 $('admin-board-area').style.display = 'none';
                 loadAdminRooms();
             }
@@ -720,24 +736,55 @@
         // 2. 선생님 대시보드 로직
         // =====================================================================
 
-        $('btn-create-room')?.addEventListener('click', () => {
-            $('admin-settings-area').style.display = 'block';
-            $('admin-board-area').style.display = 'none';
-            stopAdminMonitoring();
-            const sel = $('admin-room-select');
-            if (sel) sel.value = '';
-            currentRoomCode = null;
-        });
+        /** 게임 설정 모달을 띄웁니다. 반환: { soldiers, rounds, memo } | null(취소) */
+        function promptGameSettings() {
+            return new Promise((resolve) => {
+                const modalEl = $('create-room-modal');
+                const form = $('create-room-form');
+                const btnConfirm = $('btn-confirm-create');
+                const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+                let settings = null;
 
-        $('btn-confirm-create').addEventListener('click', async () => {
-            const btn = $('btn-confirm-create');
-            const soldiers = parseInt($('setting-soldiers').value, 10);
-            const rounds = parseInt($('setting-rounds').value, 10);
+                const onSubmit = (e) => {
+                    e.preventDefault();
+                    form.classList.add('was-validated');
+                    if (!form.checkValidity()) {
+                        form.querySelector('input:invalid')?.focus();
+                        return;
+                    }
+                    settings = {
+                        soldiers: Number($('setting-soldiers').value),
+                        rounds: Number($('setting-rounds').value),
+                        memo: $('setting-memo').value.trim().slice(0, 40)
+                    };
+                    modal.hide();
+                };
 
-            if (!soldiers || !rounds || soldiers < 1 || rounds < 1) {
-                return await customAlert("오류", "설정 값을 모두 올바르게 입력하세요.");
-            }
+                form.classList.remove('was-validated');
+                $('setting-memo').value = '';
+                // 열리는 중에는 Bootstrap이 hide()를 무시하므로, 다 열린 뒤에 제출을 받습니다
+                btnConfirm.disabled = true;
+                modalEl.addEventListener('shown.bs.modal', () => {
+                    btnConfirm.disabled = false;
+                    $('setting-soldiers').focus();
+                }, { once: true });
+                modalEl.addEventListener('hidden.bs.modal', () => {
+                    form.removeEventListener('submit', onSubmit);
+                    resolve(settings);
+                }, { once: true });
+                form.addEventListener('submit', onSubmit);
+                modal.show();
+            });
+        }
 
+        $('btn-create-room')?.addEventListener('click', async () => {
+            // 공개 도중 방이 바뀌면 이전 방의 점수가 새 방에 반영될 수 있습니다
+            if (isAnimating) return await customAlert('알림', '결과 공개를 마친 뒤 새 방을 만들어주세요.');
+            const settings = await promptGameSettings();
+            if (!settings) return;   // 취소 — 보고 있던 방은 그대로 둡니다
+            const { soldiers, rounds, memo } = settings;
+
+            const btn = $('btn-create-room');
             btn.disabled = true;
             try {
                 const roomCode = await roomKit.newCode('settings');
@@ -746,7 +793,6 @@
                 }
 
                 // settings·state는 학생도 읽습니다(방 존재 확인 + 라운드 진행).
-                const memo = String($('setting-memo')?.value || '').trim().slice(0, 40);
                 await set(roomRef(roomCode), {
                     settings: { maxSoldiers: soldiers, maxRounds: rounds },
                     state: { currentRound: 1, status: "waiting" },
@@ -848,7 +894,7 @@
         function startAdminMonitoring(roomCode) {
             stopAdminMonitoring();
             currentRoomCode = roomCode;
-            $('admin-settings-area').style.display = 'none';
+            $('admin-empty-area').style.display = 'none';
             $('admin-board-area').style.display = 'block';
 
             const select = $('admin-room-select');
@@ -860,7 +906,7 @@
             unsubRoom = onValue(roomRef(roomCode), (docSnap) => {
                 if (!docSnap.exists()) {
                     stopAdminMonitoring();
-                    $('admin-settings-area').style.display = 'block';
+                    $('admin-empty-area').style.display = 'block';
                     $('admin-board-area').style.display = 'none';
                     loadAdminRooms();
                     return;
@@ -890,7 +936,7 @@
             if (!code) {
                 stopAdminMonitoring();
                 currentRoomCode = null;
-                $('admin-settings-area').style.display = 'block';
+                $('admin-empty-area').style.display = 'block';
                 $('admin-board-area').style.display = 'none';
                 return;
             }
@@ -914,7 +960,7 @@
             },
             onDone: async () => {
                 currentRoomCode = null;
-                $('admin-settings-area').style.display = 'block';
+                $('admin-empty-area').style.display = 'block';
                 $('admin-board-area').style.display = 'none';
                 const select = $('admin-room-select');
                 if (select) select.value = '';
