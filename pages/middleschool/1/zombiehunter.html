@@ -606,15 +606,18 @@
                             <th class="col-studentid">학번</th>
                             <th>이름</th>
                             <th>종합 성취수준</th>
-                            <th>핵심 역량</th>
-                            <th>최종 점수 (명중률)</th>
+                            <th>최종 점수</th>
+                            <th class="text-nowrap">Lv.1<br>양수 정비례</th>
+                            <th class="text-nowrap">Lv.2<br>음수 정비례</th>
+                            <th class="text-nowrap">Lv.3<br>양수 반비례</th>
+                            <th class="text-nowrap">Lv.4<br>음수 반비례</th>
                             <th>평균 풀이 시간</th>
                             <th>플레이</th>
                         </tr>
                     </thead>
                     <tbody id="adminTableBody">
                         <tr>
-                            <td colspan="8" class="py-4 text-muted">방을 선택해주세요.</td>
+                            <td colspan="11" class="py-4 text-muted">방을 선택해주세요.</td>
                         </tr>
                     </tbody>
                 </table>
@@ -1410,10 +1413,18 @@
         // 학번순 정렬 — 학번 제목을 누르면 줄 순서만 바꿉니다 (순위 값은 점수 기준 그대로, 엑셀 요약표는 화면 순서)
         const studentIdSort = bindStudentIdSort(document.getElementById('toggleStudentId'), document.getElementById('adminTableWrap'), () => renderDashboard());
 
+        const LEVEL_NAMES = ["", "Lv.1 양수 정비례", "Lv.2 음수 정비례", "Lv.3 양수 반비례", "Lv.4 음수 반비례"];
+        /** 레벨 1~4의 정답률(%). 아직 풀지 않은 레벨은 0이 아니라 '-' 입니다 */
+        const levelRates = (hits, fails) => [1, 2, 3, 4].map(i => {
+            const hit = safeNumber(hits?.[i]), total = hit + safeNumber(fails?.[i]);
+            return total > 0 ? Math.round((hit / total) * 100) : '-';
+        });
+        const levelRateColumns = (rates) => Object.fromEntries(rates.map((rate, i) => [`${LEVEL_NAMES[i + 1]} 정답률(%)`, rate]));
+
         function renderDashboard() {
             renderPendingGuests();
             if (!currentAdminRoom) {
-                document.getElementById('adminTableBody').innerHTML = '<tr><td colspan="8" class="py-4 text-muted">방을 선택해주세요.</td></tr>';
+                document.getElementById('adminTableBody').innerHTML = '<tr><td colspan="11" class="py-4 text-muted">방을 선택해주세요.</td></tr>';
                 document.getElementById('dashAvgScore').innerText = '-';
                 document.getElementById('dashAvgAcc').innerText = '-';
                 document.getElementById('dashLevelAcc').innerHTML = '';
@@ -1468,13 +1479,13 @@
                     <td class="text-muted">-</td>
                     <td class="col-studentid fw-bold text-secondary">${sid ? escapeHtml(sid) : '-'}</td>
                     <td class="fw-bold">${escapeHtml(nick)}</td>
-                    <td colspan="4" class="text-muted small">아직 저장된 기록이 없습니다</td>
+                    <td colspan="7" class="text-muted small">아직 저장된 기록이 없습니다</td>
                     ${playCell(nick, 0)}
                 </tr>`;
             }).join('');
 
             if (keys.length === 0) {
-                document.getElementById('adminTableBody').innerHTML = waitingRows || '<tr><td colspan="8" class="py-4 text-muted">아직 참여한 학생이 없습니다.</td></tr>';
+                document.getElementById('adminTableBody').innerHTML = waitingRows || '<tr><td colspan="11" class="py-4 text-muted">아직 참여한 학생이 없습니다.</td></tr>';
                 studentIdSort.apply();
                 document.getElementById('dashAvgScore').innerText = '-';
                 document.getElementById('dashAvgAcc').innerText = '-';
@@ -1484,12 +1495,10 @@
                 return;
             }
 
+            // 최종 점수가 높은 순, 같으면 평균 풀이 시간이 짧은 순
             const sortedKeys = keys.sort((a, b) => {
                 const sA = stats[a], sB = stats[b];
                 if (sA.ms !== sB.ms) return sB.ms - sA.ms;
-                const accA = sA.ts > 0 ? (sA.hs / sA.ts) : 0;
-                const accB = sB.ts > 0 ? (sB.hs / sB.ts) : 0;
-                if (accA !== accB) return accB - accA;
                 const timeA = sA.ts > 0 ? (sA.playTime / sA.ts) : 9999;
                 const timeB = sB.ts > 0 ? (sB.playTime / sB.ts) : 9999;
                 return timeA - timeB;
@@ -1518,15 +1527,8 @@
                 else if (avgTimeRaw < 30) speedCounts["20-30"]++;
                 else speedCounts[">=30"]++;
 
-                let compText = "";
-                if (s.comp) compText = "모든 개념 마스터";
-                else if (s.mStg === 5) compText = "혼합(Stage 5) 진행중";
-                else if (s.mStg === 4) compText = "음수 반비례(Stage 4) 진행중";
-                else if (s.mStg === 3) compText = "양수 반비례(Stage 3) 진행중";
-                else if (s.mStg === 2) compText = "음수 정비례(Stage 2) 진행중";
-                else compText = "양수 정비례(Stage 1) 진행중";
-
                 let avgTime = avgTimeRaw.toFixed(1);
+                const rates = levelRates(s.hits, s.fails);
                 const sid = sidByNick[nick] || '';
 
                 // ★ v2는 onclick="showStudentModal('${nick}')" 이었습니다.
@@ -1538,26 +1540,22 @@
                     <td class="col-studentid fw-bold text-secondary">${sid ? escapeHtml(sid) : '-'}</td>
                     <td class="fw-bold">${escapeHtml(nick)}</td>
                     <td><span class="badge ${tBdg} fs-6">${tier}</span></td>
-                    <td>${compText}</td>
-                    <td><span class="fw-bold text-primary">${s.ms}점</span> <span class="text-muted small">(${acc}%)</span></td>
+                    <td><span class="fw-bold text-primary">${s.ms}점</span></td>
+                    ${rates.map(rate => `<td>${rate === '-' ? '<span class="text-muted">-</span>' : `<b>${rate}%</b>`}</td>`).join('')}
                     <td><span class="fw-bold">${avgTime}초</span></td>
                     ${playCell(nick, s.pc)}
                 </tr>`;
 
+                // 화면의 표와 같은 열, 같은 순서 (학번은 학번이 있는 방에서만)
                 currentExcelData.push({
-                    "학번": sid || '',
                     "순위": idx + 1,
+                    ...(Object.keys(sidByNick).length && { "학번": sid || '-' }),
                     "이름": nick,
                     "종합 성취수준": tier,
-                    "핵심 역량": compText,
                     "최종 점수": s.ms,
-                    "명중률(%)": acc,
+                    ...levelRateColumns(rates),
                     "평균 풀이 시간(초)": Number(avgTime),
-                    "플레이 횟수": s.pc,
-                    "양수 정비례 정답률": s.hits[1] + s.fails[1] > 0 ? Math.round((s.hits[1] / (s.hits[1] + s.fails[1])) * 100) + "%" : "-",
-                    "음수 정비례 정답률": s.hits[2] + s.fails[2] > 0 ? Math.round((s.hits[2] / (s.hits[2] + s.fails[2])) * 100) + "%" : "-",
-                    "양수 반비례 정답률": s.hits[3] + s.fails[3] > 0 ? Math.round((s.hits[3] / (s.hits[3] + s.fails[3])) * 100) + "%" : "-",
-                    "음수 반비례 정답률": s.hits[4] + s.fails[4] > 0 ? Math.round((s.hits[4] / (s.hits[4] + s.fails[4])) * 100) + "%" : "-"
+                    "플레이 횟수": s.pc
                 });
             });
             document.getElementById('adminTableBody').innerHTML = tbodyHtml + waitingRows;
@@ -1571,7 +1569,6 @@
             const countReached = (minStage) => keys.filter(k => stats[k].mStg >= minStage).length;
             const SMALL_SAMPLE = 5;
 
-            const levelNames = ["", "Lv.1 양수 정비례", "Lv.2 음수 정비례", "Lv.3 양수 반비례", "Lv.4 음수 반비례"];
             let levelHtml = '<div class="d-flex flex-column justify-content-evenly h-100 py-1">';
             for (let i = 1; i <= 4; i++) {
                 let tot = levelHits[i] + levelFails[i];
@@ -1583,7 +1580,7 @@
                     ? ' <span class="text-danger" title="도달 인원이 적어 정답률 해석에 주의하세요.">⚠</span>' : '';
                 levelHtml += `
                     <div class="d-flex align-items-center">
-                        <div style="width: 120px;" class="small fw-bold text-muted">${levelNames[i]}</div>
+                        <div style="width: 120px;" class="small fw-bold text-muted">${LEVEL_NAMES[i]}</div>
                         <div class="flex-grow-1 mx-2">
                             <div class="progress" style="height: 20px; background-color: #f1f5f9;">
                                 ${p > 0 ? `<div class="progress-bar ${color}" role="progressbar" style="width: ${p}%; justify-content: flex-start; padding-left: 10px; border-top-right-radius: 6px; border-bottom-right-radius: 6px;" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100">${p > 10 ? text : ''}</div>` : ''}
@@ -1681,7 +1678,6 @@
             document.getElementById('shModalTable').innerHTML = trs.length > 0 ? trs : '<tr><td colspan="5" class="text-muted">기록이 없습니다.</td></tr>';
 
             let cardsHtml = '';
-            const titles = ["", "Lv.1 양수 정비례", "Lv.2 음수 정비례", "Lv.3 양수 반비례", "Lv.4 음수 반비례"];
             for (let i = 1; i <= 4; i++) {
                 let h = s.hits[i] || 0; let f = s.fails[i] || 0;
                 let tot = h + f;
@@ -1690,7 +1686,7 @@
                     <div class="col-6 col-md-3">
                         <div class="card h-100 text-center shadow-sm border-0" style="border-radius: 12px; background: #f8fafc; border: 1px solid #e2e8f0;">
                             <div class="card-body p-3">
-                                <div class="text-muted small fw-bold mb-1">${titles[i]}</div>
+                                <div class="text-muted small fw-bold mb-1">${LEVEL_NAMES[i]}</div>
                                 <h4 class="fw-bold text-dark mb-1">${p === '-' ? '-' : p + '%'}</h4>
                                 <div class="small text-muted">${h}맞 / ${f}틀</div>
                             </div>
@@ -1713,11 +1709,10 @@
         // 대시보드 표는 학생별 '요약'이라 판마다의 변화가 보이지 않습니다.
         // 모달로 한 명씩 보던 이력을 반 전체로 모아 두 번째 시트에 넣습니다.
         // ★ 엑셀 학습로그에는 중간 저장(isCheckpoint) 기록을 포함하지 않습니다.
-        //   대시보드의 '플레이 횟수'와 같은 기준으로 회차를 셉니다.
+        //   대시보드의 '플레이 횟수'와 같은 기준입니다.
         // =====================================================================
         function buildLogData() {
-            const STAGE_NAMES = ["Lv.1 양수 정비례", "Lv.2 음수 정비례", "Lv.3 양수 반비례", "Lv.4 음수 반비례"];
-            const sidByNick = buildSidMap(roomStudents);
+            const sidByNick = buildSidMap(roomStudents), hasStudentId = Object.keys(sidByNick).length > 0;
             const pad = n => String(n).padStart(2, '0');
             const fmtTime = ts => {
                 const ms = ts?.toMillis?.() || 0;
@@ -1728,7 +1723,6 @@
             // 학번이 있는 학생을 먼저(명렬표 순), 빠른 입장 학생은 닉네임 순으로 뒤에 붙입니다.
             const sortKey = nick => sidByNick[nick] ? `0${sidByNick[nick]}` : `1${nick}`;
 
-            const seq = {};
             return roomRecords
                 .filter(r => String(r.nickname || '') !== '')
                 .filter(r => !r.isCheckpoint)
@@ -1739,36 +1733,26 @@
                 })
                 .map(r => {
                     const nick = String(r.nickname);
-                    seq[nick] = (seq[nick] || 0) + 1;
                     const shots = safeNumber(r.totalShots);
-                    const row = {
-                        "학번": sidByNick[nick] || '',
-                        "닉네임": nick,
-                        "회차": seq[nick],
+                    return {
+                        ...(hasStudentId && { "학번": sidByNick[nick] || '-' }),
+                        "이름": nick,
                         "일시": fmtTime(r.playedAt),
-                        "구분": r.isCheckpoint ? '중간 저장' : (r.isCompleted ? '완주' : '종료'),
                         "점수": safeNumber(r.score),
-                        "도달 Stage": safeNumber(r.maxStage),
-                        "도달 Prob": safeNumber(r.maxProblem, 1),
+                        "레벨": `Lv.${safeNumber(r.maxStage, 1)}`,
                         "명중률(%)": shots > 0 ? Math.round((safeNumber(r.hitShots) / shots) * 100) : 0,
-                        "명중 수": safeNumber(r.hitShots),
-                        "발사 수": shots,
-                        "플레이 시간(초)": safeNumber(r.playTimeSec)
+                        ...levelRateColumns(levelRates(r.stageHits, r.stageFails)),
+                        "평균 풀이 시간(초)": shots > 0 ? Number((safeNumber(r.playTimeSec) / shots).toFixed(1)) : 0
                     };
-                    for (let i = 1; i <= 4; i++) {
-                        row[`${STAGE_NAMES[i - 1]} 맞음`] = safeNumber(r.stageHits?.[i]);
-                        row[`${STAGE_NAMES[i - 1]} 틀림`] = safeNumber(r.stageFails?.[i]);
-                    }
-                    return row;
                 });
         }
 
-        // 엑셀 다운로드 — [평가진단] 학생별 요약 + [학습로그] 판별 원본 기록
+        // 엑셀 다운로드 — [평가진단] 화면의 학생별 표 + [학습로그] 판별 기록
         document.getElementById('btn-export-excel').addEventListener('click', () => {
             if (!currentAdminRoom) return customAlert("알림", "방을 선택해주세요.");
             if (currentExcelData.length === 0) return customAlert("알림", "데이터가 없습니다.");
             const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(studentIdSort.sort(currentExcelData, row => row["학번"])), "평가진단");
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(studentIdSort.sort(currentExcelData, row => String(row["학번"] || '').replace(/^-$/, ''))), "평가진단");
             const logData = buildLogData();
             if (logData.length > 0) {
                 XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(logData), "학습로그");
