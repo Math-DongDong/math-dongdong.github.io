@@ -75,7 +75,7 @@
 
 - **Frontend**: HTML5, CSS3, JavaScript (ES6+ Vanilla JS)
 - **UI Framework & Design**: Bootstrap 5, Bootstrap Icons, Pretendard
-- **Backend / Authentication**: Firebase Authentication, Cloud Firestore, Realtime Database (교사 인증 및 실시간 다중 사용자 활동)
+- **Backend / Authentication**: Firebase Authentication, Cloud Firestore, Realtime Database, Cloud Storage, App Check (교사 인증, 실시간 다중 사용자 활동, 파일 보관)
 - **Data & Python Applications**: Streamlit, Python
 - **PWA (Progressive Web Apps)**: Service Worker (`sw.js`), Web App Manifest (`manifest.json`), 오프라인 캐싱 및 모바일 앱 설치 지원
 

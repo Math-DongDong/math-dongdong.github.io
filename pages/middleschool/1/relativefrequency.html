@@ -530,13 +530,7 @@
         // =====================================================================
         async function startHeartbeat() {
             if (heartbeatInterval) clearInterval(heartbeatInterval);
-            try {
-                await onDisconnect(playerRef()).update({
-                    status: 'offline',
-                    lastHeartbeat: serverTimestamp(),
-                    currentMatch: null
-                });
-            } catch (e) { }
+            await armPlayerDisconnect();
 
             updateHeartbeat();
             heartbeatInterval = setInterval(updateHeartbeat, HEARTBEAT_MS);
@@ -544,6 +538,28 @@
             document.removeEventListener('visibilitychange', handleVisibility);
             document.addEventListener('visibilitychange', handleVisibility);
         }
+
+        async function armPlayerDisconnect() {
+            try {
+                await onDisconnect(playerRef()).update({
+                    status: 'offline',
+                    lastHeartbeat: serverTimestamp(),
+                    currentMatch: null
+                });
+            } catch (e) { }
+        }
+
+        // ★ onDisconnect 예약은 끊길 때 한 번 쓰이고 사라집니다. 다시 연결될 때마다 새로 겁니다.
+        //   끊길 때 서버가 대기열 칸도 지우므로, 대기 중이었다면 다시 줄을 세웁니다 (없으면 영영 매칭되지 않습니다).
+        //   경기 중 끊김은 서버가 이미 경기를 끝냈으므로 여기서 하지 않습니다.
+        onValue(ref(db, '.info/connected'), async (snap) => {
+            if (snap.val() !== true || !currentRoom || !currentUser || isKicked) return;
+            try {
+                await armPlayerDisconnect();
+                await updateHeartbeat();
+                if (isInWaitingRoom()) await rejoinQueue();
+            } catch (e) { console.warn('재연결 처리 실패:', e); }
+        });
 
         function stopHeartbeat() {
             if (heartbeatInterval) clearInterval(heartbeatInterval);
@@ -887,6 +903,24 @@
             }
         }
 
+        // 대기열 항목: ts(순서, 고정) + alive(생존 신호) + visible + last(직전 상대)
+        async function joinQueue() {
+            await set(myWaitRef(), {
+                ts: serverTimestamp(),
+                alive: serverTimestamp(),
+                visible: !document.hidden,
+                last: lastOpponent || null
+            });
+            onDisconnect(myWaitRef()).remove().catch(() => { });
+        }
+
+        /** 재연결 뒤 대기열 복귀. 끊기기 직전에 매칭됐다면 줄을 서지 않습니다 (attemptMatch가 경기로 들어감) */
+        async function rejoinQueue() {
+            if (await resolveMyMatch() || currentMatchId || isKicked || !isInWaitingRoom()) return;
+            await joinQueue();
+            if (currentMatchId) await remove(myWaitRef());   // 그사이 경기가 시작됐으면 대기열에서 뺍니다
+        }
+
         async function enterWaitingRoom() {
             if (!currentRoom || !currentUser || isKicked) return;
 
@@ -927,14 +961,7 @@
             showSection('waiting-section');
             $('waiting-count').textContent = '대기 중...';
 
-            // 대기열 항목: ts(순서, 고정) + alive(생존 신호) + visible + last(직전 상대)
-            await set(myWaitRef(), {
-                ts: serverTimestamp(),
-                alive: serverTimestamp(),
-                visible: !document.hidden,
-                last: lastOpponent || null
-            });
-            onDisconnect(myWaitRef()).remove().catch(() => { });
+            await joinQueue();
 
             // 내 경기 포인터 하나만 구독 (matches 전체 구독 대비 트래픽 대폭 감소)
             matchPtrUnsub = onValue(ref(db, `rooms/${currentRoom}/players/${currentUser}/currentMatch`), async (snap) => {

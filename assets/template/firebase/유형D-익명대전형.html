@@ -5,7 +5,7 @@
 
   이런 활동에 씁니다
     학생끼리 짝을 지어 겨루지만, 누가 누구인지는 기록할 필요가 없는 활동.
-    예) 좌표평면 오목 / 블로토(매칭 대신 전원이 같은 라운드에 동시 제출)
+    예) 좌표평면 오목 / 정수 할리갈리 / 블로토(매칭 대신 전원이 같은 라운드에 동시 제출)
 
   유형 C와 무엇이 다른가
     겨루는 방식(대기실·매칭·하트비트)은 완전히 같습니다.
@@ -229,6 +229,18 @@
 
         onValue(ref(db, '.info/serverTimeOffset'), s => { serverOffset = s.val() || 0; });
 
+        // ★ onDisconnect 예약은 끊길 때 한 번 쓰이고 사라집니다. 다시 연결될 때마다 새로 겁니다.
+        //   (휴대폰은 잠금·앱 전환·와이파이 전환으로 자주 끊깁니다. 이 부분이 없으면 한 번 끊겼던 학생은
+        //    대기열에서 빠진 채 기다리고, 다음에 창을 닫아도 '접속 끊김'이 바로 남지 않습니다)
+        onValue(ref(db, '.info/connected'), async (snap) => {
+            if (snap.val() !== true || !currentRoom || !currentUser || isKicked) return;
+            try {
+                await armPlayerDisconnect();
+                await beat();
+                if ($('waiting-section').style.display === 'block') await joinQueue();
+            } catch (e) { console.warn('재연결 처리 실패:', e); }
+        });
+
         // =====================================================================
         // 1. 방 입장  (빠른 입장 전용)
         // =====================================================================
@@ -351,13 +363,17 @@
 
         async function startHeartbeat() {
             if (heartbeatTimer) clearInterval(heartbeatTimer);
-            try {
-                await onDisconnect(playerRef()).update({ status: 'offline', currentMatch: null });
-            } catch (e) { }
+            await armPlayerDisconnect();
             beat();
             heartbeatTimer = setInterval(beat, HEARTBEAT_MS);
             document.removeEventListener('visibilitychange', beat);
             document.addEventListener('visibilitychange', beat);
+        }
+
+        async function armPlayerDisconnect() {
+            try {
+                await onDisconnect(playerRef()).update({ status: 'offline', currentMatch: null });
+            } catch (e) { }
         }
 
         // ① 트랜잭션 하트비트 — 이미 지워진 노드를 되살리지 않습니다.
@@ -407,11 +423,7 @@
             showSection('waiting-section');
 
             await update(playerRef(), { currentMatch: null }).catch(() => { });
-            await set(waitRef(), {
-                ts: serverTimestamp(), alive: serverTimestamp(),
-                visible: !document.hidden, last: lastOpponent || null
-            });
-            onDisconnect(waitRef()).remove().catch(() => { });
+            await joinQueue();
 
             // 매칭 성사를 절대 놓치지 않도록 내 포인터 한 칸만 전용 구독합니다.
             if (unsubMatchPtr) unsubMatchPtr();
@@ -429,6 +441,14 @@
                 $('waiting-count').textContent = `대기 중: ${Object.keys(waitersCache).length}명`;
                 attemptMatch();
             });
+        }
+
+        async function joinQueue() {
+            await set(waitRef(), {
+                ts: serverTimestamp(), alive: serverTimestamp(),
+                visible: !document.hidden, last: lastOpponent || null
+            });
+            onDisconnect(waitRef()).remove().catch(() => { });
         }
 
         async function attemptMatch() {
@@ -512,6 +532,7 @@
             remove(waitRef()).catch(() => { });
 
             const opponent = m.p1 === currentUser ? m.p2 : m.p1;
+            lastOpponent = opponent;           // 다음 매칭에서 양쪽 모두 직전 상대를 피하도록 기억합니다
             $('opponent-name').textContent = opponent;
             showSection('game-section');
 
@@ -534,6 +555,7 @@
                 }
 
                 // ★ 여기: 대전 화면 갱신
+                //   상대가 오래 응답하지 않으면 $('btn-abandon-match')의 d-none을 지워 탈출구를 보여 주세요 (가위바위보·오목 참고)
             });
         }
 
@@ -691,10 +713,13 @@
                 .map(([id, p]) => {
                     const nick = p.nickname || id;
                     const badge = statusBadge(p, { now });
-                    const isOnline = heartbeatStatus(p, { now }).key === 'online';
-                    const vs = p.currentOpponent
-                        ? `<span class="text-primary fw-bold">vs ${escapeHtml(p.currentOpponent)}</span>`
-                        : '<span class="text-muted">대기 중</span>';
+                    const status = heartbeatStatus(p, { now }).key;
+                    const isOnline = status === 'online';
+                    // 접속이 끊긴 학생(접속 끊김·미접속)의 대전 현황은 비워 둡니다 — '대기 중'으로 보이면 헷갈립니다
+                    const vs = !['online', 'away'].includes(status) ? ''
+                        : p.currentOpponent
+                            ? `<span class="text-primary fw-bold">vs ${escapeHtml(p.currentOpponent)}</span>`
+                            : '<span class="text-muted">대기 중</span>';
                     return `<tr>
                         <td>${badge}</td>
                         <td class="fw-bold">${escapeHtml(nick)}</td>

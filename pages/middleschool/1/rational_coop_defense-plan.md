@@ -43,7 +43,7 @@
 3. **ES Module Imports (`<script type="module">`)**:
    - `../../../js/firebase-config.js` → `db as fsdb`, 실시간 전투용 RTDB 인스턴스(`db`)
    - `../../../js/room-auth.js?v=4.5` → `renderRoomEntrance`, `customAlert`, `customConfirm`, `customPrompt`, `promptRoomMode`, `showPinResetModal`, `isValidRtdbKey`, `rememberEntrance`, `getRoomDeviceTag`, `rerollRoomNickname`, `escapeHtml`, `safeNumber`
-   - `../../../js/game-kit.js?v=4.7` → `rtdbRoom`, `renderGuestApproval`, `bindDeleteRoomButton`, `bindStudentIdToggle`, `presenceStatus`, `playStatusCell`, `buildSidMap`
+   - `../../../js/game-kit.js?v=4.8` → `rtdbRoom`, `renderRoomOptions`, `renderGuestApproval`, `bindDeleteRoomButton`, `bindStudentIdToggle`, `bindStudentIdSort`, `presenceStatus`, `playStatusCell`, `buildSidMap`
    - Firebase SDK `12.16.0` (`firebase-database.js`, `firebase-firestore.js`)
 
 ---

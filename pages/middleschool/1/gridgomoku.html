@@ -702,9 +702,7 @@
                     rememberEntrance(code, nickname);
 
                     // 브라우저를 강제 종료해도 서버가 즉시 offline 처리
-                    try {
-                        await onDisconnect(playerRef(code, nickname)).update({ status: 'offline' });
-                    } catch (e) { }
+                    await armPlayerDisconnect();
 
                     subscribeSession();
                     startHeartbeat();
@@ -781,6 +779,24 @@
             document.removeEventListener('visibilitychange', handleVisibility);
             document.addEventListener('visibilitychange', handleVisibility);
         }
+
+        async function armPlayerDisconnect() {
+            try {
+                await onDisconnect(playerRef(currentRoomCode, currentNickname)).update({ status: 'offline' });
+            } catch (e) { }
+        }
+
+        // ★ onDisconnect 예약은 끊길 때 한 번 쓰이고 사라집니다. 다시 연결될 때마다 새로 겁니다.
+        //   끊길 때 서버가 대기열 칸도 지우므로, 대기 중이었다면 다시 줄을 세웁니다 (없으면 영영 매칭되지 않습니다).
+        //   경기 중 끊김은 서버가 이미 경기를 끝냈으므로 여기서 하지 않습니다.
+        onValue(ref(db, '.info/connected'), async (snap) => {
+            if (snap.val() !== true || !currentRoomCode || !currentNickname || isKicked) return;
+            try {
+                await armPlayerDisconnect();
+                await updateHeartbeat();
+                if (sectionWaiting.classList.contains('active-section')) await rejoinQueue();
+            } catch (e) { console.warn('재연결 처리 실패:', e); }
+        });
 
         // 트랜잭션으로 처리하여 강퇴된 학생이 유령 데이터로 되살아나는 것을 차단
         async function updateHeartbeat() {
@@ -1054,15 +1070,7 @@
             if (waitingInterval) clearInterval(waitingInterval);
             waitingInterval = setInterval(attemptSmartMatch, 1000);
 
-            // 대기열 항목: joinedAt(순서, 고정) + alive(생존 신호) + visible + last(직전 상대)
-            await set(waitingRef(currentRoomCode, currentNickname), {
-                nickname: currentNickname,
-                joinedAt: serverTimestamp(),
-                alive: serverTimestamp(),
-                visible: !document.hidden,
-                last: myLastOpponent || null
-            });
-            try { await onDisconnect(waitingRef(currentRoomCode, currentNickname)).remove(); } catch (e) { }
+            await joinQueue();
 
             // 매칭 성사를 절대 놓치지 않도록 내 포인터 한 칸만 전용 구독합니다.
             if (unsubMatchPtr) { unsubMatchPtr(); unsubMatchPtr = null; }
@@ -1085,6 +1093,25 @@
                 if (snapshot.exists()) snapshot.forEach(childSnap => { currentWaitingList.push({ id: childSnap.key, ...childSnap.val() }); });
                 attemptSmartMatch();
             });
+        }
+
+        // 대기열 항목: joinedAt(순서, 고정) + alive(생존 신호) + visible + last(직전 상대)
+        async function joinQueue() {
+            await set(waitingRef(currentRoomCode, currentNickname), {
+                nickname: currentNickname,
+                joinedAt: serverTimestamp(),
+                alive: serverTimestamp(),
+                visible: !document.hidden,
+                last: myLastOpponent || null
+            });
+            try { await onDisconnect(waitingRef(currentRoomCode, currentNickname)).remove(); } catch (e) { }
+        }
+
+        /** 재연결 뒤 대기열 복귀. 끊기기 직전에 매칭됐다면 줄을 서지 않습니다 (1초마다 도는 attemptSmartMatch가 경기로 들어감) */
+        async function rejoinQueue() {
+            if (await resolveMyMatch() || currentMatchId || isKicked) return;
+            await joinQueue();
+            if (currentMatchId) await remove(waitingRef(currentRoomCode, currentNickname));   // 그사이 경기가 시작됐으면 대기열에서 뺍니다
         }
 
         // 활성 대기자 판정 — waiting 항목만으로 판단 (players 참조 없음)

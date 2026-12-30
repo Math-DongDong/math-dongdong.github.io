@@ -238,6 +238,9 @@ remote/{uid}/
 학생 입장 전에도 일시정지 상태를 확인할 수 있도록 `live/{code}/status`는 기존 규칙처럼 공개 읽기입니다. 상태 변경은 기존 방 소유자/관리자 쓰기 권한을 따릅니다.
 
 ### 6.1 Firebase Storage Rules
+
+> **이 파일만 통째로 게시하지 마세요.** Storage 규칙은 버킷에 하나뿐인데, 아래에는 설문 첨부파일(`custom_forms/…`) 블록이 없습니다. 게시된 규칙을 백업한 뒤 아래 `match` 블록만 더하거나 고치세요 (가이드북 8장 Storage 규칙).
+
 ```javascript
 rules_version = '2';
 service firebase.storage {
@@ -389,6 +392,7 @@ service firebase.storage {
      4. Firestore 방 문서 및 서브컬렉션 정리 (`purgeRoomParts`)
    - 확인 다이얼로그에서 미저장 활동 결과가 있을 경우 **[장으로 넣고 닫기] / [그냥 닫기]** 선택 유도.
 3. **교사 계정 삭제 및 탈퇴 시 (`teacher-cleanup.js`)**:
+   - 그 교사가 연 함께 보기마다 `live_answers/{code}` → 방(RTDB · Firestore · Storage) 순서로 삭제.
    - `live_slides/{uid}/`, `motion_slides/{uid}/`, `motion_remote/{uid}/` 및 RTDB `remote/{uid}` 자동 완전 삭제.
 
 ---
@@ -405,7 +409,7 @@ service firebase.storage {
 | **REMOTE / Remote** | `motionslide.html` | 발표 리모컨 PC 측 호스트 (원격 명령 수신, 진행 상태 푸시, 활동 결과 송출) |
 | **RemoteView** | `motionslide.html` | 발표 리모컨 모바일 클라이언트 UI (`#/remote`) |
 | **AskEditor** | `motionslide.html` | 편집기 내 질문 작성/수정 모달 |
-| **AskResult** | `motionslide.html` | 교사용 활동 결과 대시보드 창 (포스트잇, 표, 축소판, 장으로 넣기) |
+| **AskResults** | `motionslide.html` | 교사용 활동 결과 대시보드 창 (포스트잇, 표, 축소판, 장으로 넣기) |
 
 ---
 
