@@ -350,12 +350,12 @@
                     <table class="table table-hover text-center align-middle mb-0 text-nowrap" id="admin-players-table">
                         <thead class="table-light">
                             <tr>
-                                <th>상태</th><th>닉네임</th><th>대전 현황</th><th>승</th><th>패</th>
+                                <th>순위</th><th>닉네임</th><th>상태</th><th>대전 현황</th><th>승</th><th>패</th>
                                 <th>종 성공</th><th>헛종</th><th>정확도</th><th>관리</th>
                             </tr>
                         </thead>
                         <tbody id="admin-players-tbody">
-                            <tr><td colspan="9" class="py-4 text-muted">방을 선택해주세요.</td></tr>
+                            <tr><td colspan="10" class="py-4 text-muted">방을 선택해주세요.</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -1652,7 +1652,7 @@
 
         function resetAdmin() {
             adminRoom = ''; adminPlayers = {}; adminMatches = {};
-            $('admin-players-tbody').innerHTML = '<tr><td colspan="9" class="py-4 text-muted">방을 선택해주세요.</td></tr>';
+            $('admin-players-tbody').innerHTML = '<tr><td colspan="10" class="py-4 text-muted">방을 선택해주세요.</td></tr>';
             $('admin-player-count').textContent = '0명 접속';
             const sel = $('admin-room-select');
             if (sel) sel.value = '';
@@ -1685,7 +1685,7 @@
             $('admin-player-count').textContent = `${online}명 접속`;
 
             if (list.length === 0) {
-                $('admin-players-tbody').innerHTML = '<tr><td colspan="9" class="py-4 text-muted">아직 참여한 학생이 없습니다.</td></tr>';
+                $('admin-players-tbody').innerHTML = '<tr><td colspan="10" class="py-4 text-muted">아직 참여한 학생이 없습니다.</td></tr>';
                 return;
             }
 
@@ -1697,20 +1697,23 @@
                 .sort((a, b) => safeNumber(b[1].wins) - safeNumber(a[1].wins)
                     || bellAccuracy(b[1]) - bellAccuracy(a[1])
                     || (a[1].joinedAt ?? Infinity) - (b[1].joinedAt ?? Infinity))
-                .map(([id, p]) => {
+                .map(([id, p], i) => {
                     const nick = p.nickname || id;
-                    const isOnline = heartbeatStatus(p, { now }).key === 'online';
+                    const status = heartbeatStatus(p, { now }).key, isOnline = status === 'online';
+                    const isConnected = isOnline || status === 'away';
+                    const rank = safeNumber(p.wins) > 0 && i < 3 ? ['🥇', '🥈', '🥉'][i] : i + 1;
                     const rawMatch = p.currentMatch ? adminMatches[p.currentMatch] : null;
-                    let doing = '<span class="text-muted">대기 중</span>';
-                    if (rawMatch?.status === 'playing' && Array.isArray(rawMatch.playerOrder)) {
+                    let doing = isConnected ? '<span class="text-muted">대기 중</span>' : '';       // 접속이 끊기면 비워 둡니다
+                    if (isConnected && rawMatch?.status === 'playing' && Array.isArray(rawMatch.playerOrder)) {
                         const m = normalizeMatch(structuredClone(rawMatch));
                         const modeTag = m.playerMode === '3p' ? (m.useCenterCard ? '3→2인' : '3인') : '2인';
                         doing = `<span class="badge bg-light text-dark border">${modeTag}</span>`;
                     }
                     const ok = safeNumber(p.bellSuccess), fail = safeNumber(p.bellFail);
                     return `<tr>
-                        <td>${statusBadge(p, { now })}</td>
+                        <td class="fw-bold">${rank}</td>
                         <td class="fw-bold">${escapeHtml(nick)}</td>
+                        <td>${statusBadge(p, { now })}</td>
                         <td>${doing}</td>
                         <td class="text-success fw-bold">${safeNumber(p.wins)}</td>
                         <td class="text-danger fw-bold">${safeNumber(p.losses)}</td>
