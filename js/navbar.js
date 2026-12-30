@@ -176,7 +176,8 @@
                         { "name": "학생관리 앱", "path": "pages/automation/student/appsheet.html" },
                         { "name": "자리배치 앱", "path": "pages/automation/student/seatingarrangement.html" },
                         { "name": "소감문 관리 앱", "path": "pages/automation/student/reviewmanagement.html" },
-                        { "name": "우리반 관계지도 앱", "path": "pages/automation/student/relationmap.html" }
+                        { "name": "우리반 관계지도 앱", "path": "pages/automation/student/relationmap.html" },
+                        { "name": "반편성 맞교환 앱", "path": "pages/automation/student/classswap.html" }
                     ]
                 }
             ]

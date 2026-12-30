@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="utf-8">
+    <base target="_top">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>반편성 맞교환 도우미</title>
+    <link rel="stylesheet"
+        href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        // 화면 전체에서 사용하는 색상과 글꼴
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', 'sans-serif'] },
+                    colors: {
+                        board: { DEFAULT: '#1f5f50', dark: '#174a3f', soft: '#e3efeb' }, // 칠판 녹색
+                        ink: '#1c2b27', sub: '#5a6b66', line: '#d9e1de', paper: '#f3f6f5'
+                    }
+                }
+            }
+        };
+    </script>
+    <style>
+        body {
+            word-break: keep-all;
+            overflow-wrap: anywhere;
+        }
+
+        .num {
+            font-variant-numeric: tabular-nums;
+        }
+
+        button {
+            min-height: 44px;
+        }
+
+        button:focus-visible,
+        input:focus-visible,
+        select:focus-visible {
+            outline: 3px solid #d98e04;
+            outline-offset: 1px;
+        }
+
+        /* 방금 자리가 바뀐 학생을 잠깐 강조합니다 */
+        @keyframes flash {
+            from {
+                background-color: #ffe08a;
+            }
+
+            to {
+                background-color: transparent;
+            }
+        }
+
+        .flash {
+            animation: flash 6s ease-out;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .flash {
+                animation: none;
+                background-color: #fff1c2;
+            }
+        }
+
+        .no-bar::-webkit-scrollbar {
+            display: none;
+        }
+
+        .no-bar {
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+
+<body class="bg-paper text-ink font-sans text-[15px] leading-snug">
+
+    <!-- ===== 상단 바 ===== -->
+    <header class="sticky top-0 z-20 bg-board text-white">
+        <div class="px-4 lg:px-6 py-2 flex items-center gap-3">
+            <h1 class="text-lg font-bold whitespace-nowrap">반편성 맞교환</h1>
+            <select id="gradeSelect" aria-label="학년 선택"
+                class="hidden h-10 rounded-lg bg-board-dark text-white px-2 border border-white/30"></select>
+            <!-- PC용 탭 -->
+            <nav id="topTabs" class="hidden lg:flex gap-1 ml-4"></nav>
+            <div class="ml-auto flex items-center gap-1">
+                <span id="syncText" role="status" class="text-sm text-white/90 whitespace-nowrap"></span>
+                <button data-act="refresh" aria-label="지금 새로고침"
+                    class="w-11 h-11 rounded-lg hover:bg-board-dark grid place-items-center">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 12a9 9 0 1 1-2.6-6.4L21 8" />
+                        <path d="M21 3v5h-5" />
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ===== 본문 ===== -->
+    <main id="main" class="px-4 lg:px-6 pt-4 pb-28 lg:pb-10">
+        <div id="searchBar" class="hidden mb-3 flex flex-wrap gap-2">
+            <input id="search" type="search" placeholder="학생 이름 검색" aria-label="학생 이름 검색"
+                class="w-full sm:w-auto sm:flex-1 lg:max-w-xs h-11 rounded-lg border border-line bg-white px-3 text-base">
+            <button id="keyOnlyBtn" data-act="keyOnly"
+                class="flex-1 sm:flex-none px-4 rounded-lg border font-medium"></button>
+            <button data-act="askRenumber"
+                class="flex-1 sm:flex-none px-4 rounded-lg border border-line bg-white font-medium hover:bg-board-soft">번호
+                다시 매기기</button>
+        </div>
+        <div id="view"></div>
+    </main>
+
+    <!-- ===== 모바일 하단 탭 ===== -->
+    <nav id="bottomTabs" class="lg:hidden fixed bottom-0 inset-x-0 z-20 bg-white border-t border-line grid grid-cols-3"
+        style="padding-bottom:env(safe-area-inset-bottom)"></nav>
+
+    <!-- ===== 맞교환 후보 패널 (모바일: 아래에서, PC: 오른쪽에서) ===== -->
+    <div id="panelShade" data-act="closePanel" class="hidden lg:hidden fixed inset-0 z-30 bg-black/40"></div>
+    <aside id="panel" aria-label="맞교환 후보" class="hidden fixed z-30 bg-white flex-col shadow-2xl
+         inset-x-0 bottom-0 h-[86vh] rounded-t-2xl
+         lg:left-auto lg:right-0 lg:top-0 lg:h-full lg:w-[420px] lg:rounded-none lg:border-l lg:border-line"></aside>
+
+    <!-- ===== 공용 모달 ===== -->
+    <div id="modal" class="hidden fixed inset-0 z-40 bg-black/50 items-end sm:items-center justify-center sm:p-4">
+        <div id="modalBox" role="dialog" aria-modal="true" tabindex="-1"
+            class="bg-white w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl p-5 outline-none">
+        </div>
+    </div>
+
+    <!-- ===== 저장 중 표시 / 토스트 ===== -->
+    <div id="busy" class="hidden fixed inset-0 z-50 bg-black/30 items-center justify-center">
+        <p class="bg-white rounded-xl px-6 py-4 font-medium shadow-xl">저장하고 있습니다…</p>
+    </div>
+    <div id="toast" role="status"
+        class="hidden fixed z-50 left-1/2 -translate-x-1/2 bottom-24 lg:bottom-8 bg-ink text-white rounded-xl px-5 py-3 shadow-xl text-center max-w-[90vw]">
+    </div>
+
+    <script>
+        /* ============================================================
+         *  1. 화면 상태와 기본 도우미
+         * ============================================================ */
+        const POLL_MS = 5000;        // 다른 선생님의 변경을 확인하는 간격(5초)
+        const FULL_REFRESH_MS = 120000; // 버전이 같아도 2분마다 한 번은 전체를 다시 확인
+
+        const S = {
+            data: null,        // 서버에서 받은 전체 데이터
+            grade: '',         // 보고 있는 학년
+            tab: 'classes',    // classes | conditions | history
+            cls: '',           // 모바일에서 보고 있는 반
+            sel: null,         // 맞교환할 학생 ID
+            candCls: '',       // 후보 목록의 반 필터
+            confirm: null,     // 확인 창에 올라간 두 학생
+            keyOnly: false,    // 주요 학생만 보기
+            form: null,        // 조건 등록 창의 입력값
+            moved: {},         // 방금 자리가 바뀐 학생 ID
+            busy: false,
+            lastFull: 0
+        };
+        let byId = {};       // 학생ID → 학생
+        let isKey = {};      // 학생ID → 주요 학생 여부
+
+        const $ = function (id) { return document.getElementById(id); };
+
+        // 시트의 글자가 HTML로 실행되지 않도록 변환합니다.
+        function esc(v) {
+            return String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+            });
+        }
+
+        // 1반, 2반, 10반이 숫자 순서대로 정렬되도록 비교합니다.
+        function natural(a, b) { return String(a).localeCompare(String(b), 'ko', { numeric: true }); }
+        function round1(n) { return Math.round(n * 10) / 10; }
+        function seatText(s) { return s.cls + '반 ' + s.num + '번'; }
+
+        // 서버 함수(code.gs)를 호출합니다.
+        function server(name) {
+            const args = Array.prototype.slice.call(arguments, 1);
+            return new Promise(function (resolve, reject) {
+                const run = google.script.run.withSuccessHandler(resolve).withFailureHandler(reject);
+                run[name].apply(run, args);
+            });
+        }
+
+        let toastTimer;
+        function toast(text) {
+            $('toast').textContent = text;
+            $('toast').classList.remove('hidden');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(function () { $('toast').classList.add('hidden'); }, 3500);
+        }
+
+        /* ============================================================
+         *  2. 커스텀 모달 (브라우저 기본 알림창을 사용하지 않습니다)
+         * ============================================================ */
+        let lastFocus = null;
+        function openModal(html) {
+            if ($('modal').classList.contains('hidden')) lastFocus = document.activeElement;
+            $('modalBox').innerHTML = html;
+            $('modal').classList.remove('hidden');
+            $('modal').classList.add('flex');
+            $('modalBox').focus();
+        }
+        function closeModal() {
+            $('modal').classList.add('hidden');
+            $('modal').classList.remove('flex');
+            S.confirm = null;
+            S.form = null;
+            if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
+        }
+        function modalOpen() { return !$('modal').classList.contains('hidden'); }
+
+        // 안내 메시지 창
+        function showNotice(title, text) {
+            S.confirm = null;
+            S.form = null;
+            openModal('<h2 class="text-lg font-bold">' + esc(title) + '</h2>' +
+                '<p class="mt-2 whitespace-pre-line text-sub leading-relaxed">' + esc(text) + '</p>' +
+                '<button data-act="closeModal" class="mt-5 w-full rounded-lg bg-board text-white font-semibold">확인</button>');
+        }
+
+        // 예/아니오 확인 창
+        function askConfirm(title, text, yesLabel, act, value) {
+            openModal('<h2 class="text-lg font-bold">' + esc(title) + '</h2>' +
+                '<p class="mt-2 whitespace-pre-line text-sub leading-relaxed">' + esc(text) + '</p>' +
+                '<div class="mt-5 flex gap-2">' +
+                '<button data-act="closeModal" class="flex-1 rounded-lg border border-line font-medium">취소</button>' +
+                '<button data-act="' + act + '" data-v="' + esc(value) + '" class="flex-1 rounded-lg bg-board text-white font-semibold">' + esc(yesLabel) + '</button></div>');
+        }
+
+        /* ============================================================
+         *  3. 데이터 불러오기와 실시간 동기화
+         * ============================================================ */
+
+        // 새 데이터를 화면에 반영합니다. fromOther = 다른 선생님(또는 시트)의 변경인지 여부
+        function applyData(data, fromOther) {
+            if (S.data && data.version < S.data.version) return; // 늦게 도착한 옛 데이터는 무시
+            const old = byId;
+            const first = !S.data;
+            S.data = data;
+            S.lastFull = Date.now();
+            byId = {};
+            S.moved = {};
+            data.students.forEach(function (s) {
+                byId[s.id] = s;
+                if (!first && old[s.id] && old[s.id].cls !== s.cls) S.moved[s.id] = true; // 반이 바뀐 학생 강조
+            });
+
+            isKey = {};
+            data.keyIds.forEach(function (id) { isKey[id] = true; });
+
+            const grades = gradeList();
+            if (grades.indexOf(S.grade) < 0) S.grade = grades[0] || '';
+            if (S.sel && !byId[S.sel]) S.sel = null;
+
+            // 확인 창을 보는 동안 해당 학생이 이동했다면 창을 닫고 알려줍니다.
+            if (S.confirm) {
+                const a = byId[S.confirm.a.id], b = byId[S.confirm.b.id];
+                if (!a || !b || seatText(a) !== seatText(S.confirm.a) || seatText(b) !== seatText(S.confirm.b)) {
+                    showNotice('명단이 변경되었습니다', '방금 다른 선생님이 이 학생의 반이나 번호를 변경했습니다.\n최신 명단에서 다시 선택해 주세요.');
+                } else {
+                    openConfirm(b.id);
+                }
+            }
+            render();
+            if (fromOther && Object.keys(S.moved).length) toast('다른 선생님의 교체가 반영되었습니다');
+        }
+
+        // 전체 데이터를 불러옵니다.
+        async function loadData(fromOther) {
+            const res = await server('getAllData');
+            if (!res.ok) {
+                if (!S.data) renderEmpty(res.message); else showNotice('확인이 필요합니다', res.message);
+                return;
+            }
+            if (!S.busy) applyData(res.data, fromOther);
+        }
+
+        // 저장 작업 공통 처리: 저장 중 표시 → 서버 호출 → 최신 데이터 반영
+        async function save(doneText, name) {
+            if (S.busy) return;
+            S.busy = true;
+            $('busy').classList.remove('hidden');
+            $('busy').classList.add('flex');
+            let res = null;
+            try {
+                res = await server.apply(null, Array.prototype.slice.call(arguments, 1));
+            } catch (err) {
+                res = { ok: false, message: '저장 결과를 확인하지 못했습니다. 인터넷 연결을 확인하고, 최신 명단에서 저장되었는지 먼저 살펴봐 주세요.' };
+            }
+            S.busy = false;
+            $('busy').classList.add('hidden');
+            $('busy').classList.remove('flex');
+            if (res.ok) {
+                closeModal();
+                applyData(res.data, false);
+                toast(doneText);
+            } else {
+                showNotice('저장하지 못했습니다', res.message);
+                loadData(false).catch(function () { }); // 실패하면 최신 상태를 다시 보여줍니다.
+            }
+            return res.ok;
+        }
+
+        // 몇 초마다 버전만 확인하고, 바뀌었을 때만 전체를 다시 받습니다.
+        let pollTimer, fails = 0, polling = false;
+        async function poll() {
+            clearTimeout(pollTimer);
+            if (polling) return;
+            polling = true;
+            if (!document.hidden && !S.busy) { // 화면을 보고 있지 않을 때는 쉬어 갑니다.
+                try {
+                    const version = await server('getVersion');
+                    if (!S.data || version > S.data.version || Date.now() - S.lastFull > FULL_REFRESH_MS) await loadData(true);
+                    fails = 0;
+                    setSync(true);
+                } catch (err) {
+                    fails += 1;
+                    setSync(false);
+                }
+            }
+            polling = false;
+            pollTimer = setTimeout(poll, Math.min(POLL_MS * (1 + fails), 30000)); // 실패가 이어지면 간격을 늘립니다.
+        }
+        document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
+
+        function setSync(ok) {
+            $('syncText').innerHTML = '<span class="inline-block w-2 h-2 rounded-full mr-1.5 align-middle ' +
+                (ok ? 'bg-emerald-300' : 'bg-amber-400') + '"></span>' + (ok ? '동기화 중' : '연결 확인 중');
+        }
+
+        /* ============================================================
+         *  4. 배정 조건 계산 (서버와 같은 규칙으로 미리 보여주기 위한 계산)
+         * ============================================================ */
+        function seatKey(s) { return s.grade + '|' + s.cls; }
+
+        // 조건을 어기고 있는 학생 쌍
+        function violatingPairs(cond, seatOf) {
+            const out = [];
+            for (let i = 0; i < cond.members.length; i++) {
+                for (let j = i + 1; j < cond.members.length; j++) {
+                    const same = seatOf(cond.members[i]) === seatOf(cond.members[j]);
+                    if (cond.type === '분리' ? same : !same) out.push(cond.members[i] + '|' + cond.members[j]);
+                }
+            }
+            return out;
+        }
+        function nowSeat(id) { return seatKey(byId[id]); }
+
+        // a와 b를 바꿨을 때 새로 어기는 조건(broken)과 해결되는 조건(fixed)
+        function simulate(a, b) {
+            const after = function (id) { return id === a.id ? seatKey(b) : id === b.id ? seatKey(a) : nowSeat(id); };
+            const broken = [], fixed = [];
+            S.data.conditions.forEach(function (c) {
+                if (c.members.indexOf(a.id) < 0 && c.members.indexOf(b.id) < 0) return;
+                const x = violatingPairs(c, nowSeat), y = violatingPairs(c, after);
+                if (y.some(function (p) { return x.indexOf(p) < 0; })) broken.push(c);
+                else if (x.length > y.length) fixed.push(c);
+            });
+            return { broken: broken, fixed: fixed, blocked: broken.some(function (c) { return c.level === '차단'; }) };
+        }
+
+        function gradeConditions() {
+            return S.data.conditions.filter(function (c) {
+                return !c.members.length || byId[c.members[0]].grade === S.grade;
+            });
+        }
+
+        // '분리 배치'처럼 이름에 뜻이 드러나는 조건은 '다른 반/같은 반' 설명을 덧붙이지 않습니다.
+        function typeNote(c) { return /배치$/.test(c.reason) ? '' : c.type === '분리' ? '다른 반' : '같은 반'; }
+
+        // 조건을 문장으로 풀어 줍니다.
+        function condText(c) {
+            const names = c.members.map(function (id) { return byId[id].name + '(' + byId[id].cls + '반)'; }).join(', ');
+            return c.reason + ': ' + names + (typeNote(c) ? ', ' + typeNote(c) + ' 조건' : '');
+        }
+
+        /* ---- 비슷한 이름 찾기 ---- */
+        function baseName(name) {
+            const s = String(name).replace(/\s/g, '');
+            return s.replace(/[A-Za-z0-9()]+$/, '') || s;
+        }
+        // 한글 한 글자를 초성·중성·종성으로 나눕니다.
+        function jamo(ch) {
+            const n = ch.charCodeAt(0) - 44032;
+            return n >= 0 && n < 11172 ? [Math.floor(n / 588), Math.floor(n % 588 / 28), n % 28] : [ch, ch, ch];
+        }
+        // 비슷한 이름: 성만 다르고 이름이 같거나(김서연/이서연), 소리 하나만 다른 경우(김서연/김서현)
+        function similar(x, y) {
+            const a = baseName(x), b = baseName(y);
+            if (a === b || a.length !== b.length || a.length < 2) return false;
+            if (a.length >= 3 && a.slice(1) === b.slice(1)) return true;
+            let diff = 0;
+            for (let i = 0; i < a.length; i++) {
+                const p = jamo(a[i]), q = jamo(b[i]);
+                for (let k = 0; k < 3; k++) if (p[k] !== q[k]) diff++;
+            }
+            return diff === 1;
+        }
+        function similarPairs() {
+            const list = gradeStudents();
+            const done = {};
+            S.data.conditions.forEach(function (c) { // 이미 조건이 걸린 쌍은 제외
+                c.members.forEach(function (x) { c.members.forEach(function (y) { done[x + '|' + y] = true; }); });
+            });
+            const out = [];
+            for (let i = 0; i < list.length; i++) {
+                for (let j = i + 1; j < list.length; j++) {
+                    if (!done[list[i].id + '|' + list[j].id] && similar(list[i].name, list[j].name)) out.push([list[i], list[j]]);
+                }
+            }
+            // 지금 같은 반인 쌍을 먼저 보여줍니다.
+            return out.sort(function (p, q) { return (q[0].cls === q[1].cls) - (p[0].cls === p[1].cls); });
+        }
+
+        /* ============================================================
+         *  5. 화면 그리기
+         * ============================================================ */
+        function gradeList() {
+            const g = {};
+            S.data.students.forEach(function (s) { if (s.grade) g[s.grade] = true; });
+            return Object.keys(g).sort(natural);
+        }
+        function gradeStudents() { return S.data.students.filter(function (s) { return s.grade === S.grade; }); }
+        function classList() {
+            const g = {};
+            gradeStudents().forEach(function (s) { if (s.cls) (g[s.cls] = g[s.cls] || []).push(s); });
+            return Object.keys(g).sort(natural).map(function (cls) {
+                const list = g[cls].sort(function (a, b) { return natural(a.num, b.num); });
+                return {
+                    cls: cls, list: list, boys: list.filter(function (s) { return s.gender === '남'; }).length,
+                    girls: list.filter(function (s) { return s.gender === '여'; }).length, avg: average(list)
+                };
+            });
+        }
+        function average(list) {
+            const scores = list.map(function (s) { return s.score; }).filter(function (v) { return v !== null; });
+            return scores.length ? round1(scores.reduce(function (a, b) { return a + b; }, 0) / scores.length) : '-';
+        }
+        function genderChip(g) {
+            const style = g === '남' ? 'bg-sky-100 text-sky-900' : g === '여' ? 'bg-orange-100 text-orange-900' : 'bg-slate-200 text-slate-700';
+            return '<span class="inline-block shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold ' + style + '">' + (g || '?') + '</span>';
+        }
+
+        // 주요 학생 표시
+        function star(id) { return isKey[id] ? '<span class="shrink-0 text-violet-700" title="주요 학생" aria-label="주요 학생">★</span>' : ''; }
+
+        function render() {
+            if (!S.data) return;
+            // 학년이 여러 개일 때만 학년 선택을 보여줍니다.
+            const grades = gradeList();
+            $('gradeSelect').classList.toggle('hidden', grades.length < 2);
+            $('gradeSelect').innerHTML = grades.map(function (g) {
+                return '<option value="' + esc(g) + '"' + (g === S.grade ? ' selected' : '') + '>' + esc(g) + '학년</option>';
+            }).join('');
+
+            // 탭
+            const violations = S.data.students.length ? currentViolations().length : 0;
+            const tabs = [['classes', '반 현황'], ['conditions', '배정 조건'], ['history', '교체 이력']];
+            const badge = function (id) { return id === 'conditions' && violations ? ' <span class="ml-1 rounded-full bg-amber-400 text-ink text-xs font-bold px-1.5 py-0.5">' + violations + '</span>' : ''; };
+            $('topTabs').innerHTML = tabs.map(function (t) {
+                const on = S.tab === t[0];
+                return '<button data-act="tab" data-v="' + t[0] + '"' + (on ? ' aria-current="page"' : '') + ' class="px-4 rounded-lg font-medium ' + (on ? 'bg-white text-board' : 'hover:bg-board-dark') + '">' + t[1] + badge(t[0]) + '</button>';
+            }).join('');
+            $('bottomTabs').innerHTML = tabs.map(function (t) {
+                const on = S.tab === t[0];
+                return '<button data-act="tab" data-v="' + t[0] + '"' + (on ? ' aria-current="page"' : '') + ' class="h-14 font-medium border-t-[3px] ' + (on ? 'border-board text-board font-bold' : 'border-transparent text-sub') + '">' + t[1] + badge(t[0]) + '</button>';
+            }).join('');
+
+            if (!S.data.students.length) {
+                $('searchBar').classList.add('hidden');
+                renderEmpty('[학생명단] 시트에 데이터를 입력하면 이곳에 반별 명단이 나타납니다.');
+            } else {
+                $('searchBar').classList.toggle('hidden', S.tab !== 'classes');
+                if (S.tab === 'classes') renderClasses();
+                if (S.tab === 'conditions') renderConditions();
+                if (S.tab === 'history') renderHistory();
+            }
+            renderPanel();
+        }
+
+        function renderEmpty(message) {
+            $('view').innerHTML = '<div class="max-w-md mx-auto mt-16 text-center"><p class="text-lg font-bold">아직 보여드릴 명단이 없습니다</p>' +
+                '<p class="mt-2 whitespace-pre-line text-sub leading-relaxed">' + esc(message) + '</p></div>';
+        }
+
+        /* ---- 5-1. 반 현황 ---- */
+        function currentViolations() {
+            return gradeConditions().filter(function (c) { return violatingPairs(c, nowSeat).length; });
+        }
+
+        function renderClasses() {
+            const classes = classList();
+            const word = $('search').value.trim();
+            if (!classes.some(function (c) { return c.cls === S.cls; })) S.cls = classes.length ? classes[0].cls : '';
+
+            // 조건을 어기고 있는 학생에게 지켜지지 않은 조건 이름을 붙입니다. (여러 개면 모두 표시)
+            const marked = {};
+            currentViolations().forEach(function (c) {
+                violatingPairs(c, nowSeat).forEach(function (p) {
+                    p.split('|').forEach(function (id) {
+                        marked[id] = marked[id] || [];
+                        if (marked[id].indexOf(c.reason) < 0) marked[id].push(c.reason);
+                    });
+                });
+            });
+
+            // [주요 학생만] 버튼
+            const keyCount = gradeStudents().filter(function (s) { return isKey[s.id]; }).length;
+            $('keyOnlyBtn').textContent = '★ 주요 학생만 ' + keyCount;
+            $('keyOnlyBtn').setAttribute('aria-pressed', S.keyOnly);
+            $('keyOnlyBtn').className = 'num flex-1 sm:flex-none px-4 rounded-lg border font-medium ' + (S.keyOnly ? 'bg-violet-700 border-violet-700 text-white' : 'bg-white border-line text-violet-800 hover:bg-violet-50');
+            const filtered = word || S.keyOnly; // 검색하거나 모아 볼 때는 모바일에서도 모든 반을 함께 보여줍니다.
+
+            let html = '';
+            if (S.data.issues.length) {
+                html += '<button data-act="issues" class="mb-3 w-full lg:w-auto text-left rounded-lg bg-amber-100 text-amber-950 px-4 py-2 font-medium">입력을 확인해야 할 데이터가 ' + S.data.issues.length + '건 있습니다. 눌러서 보기</button>';
+            }
+            if (!filtered) { // 모바일 반 선택
+                html += '<div class="lg:hidden no-bar flex gap-2 overflow-x-auto mb-3 -mx-4 px-4">' + classes.map(function (c) {
+                    const on = c.cls === S.cls;
+                    return '<button data-act="cls" data-v="' + esc(c.cls) + '" aria-pressed="' + on + '" class="shrink-0 px-4 rounded-full font-medium border ' + (on ? 'bg-board text-white border-board' : 'bg-white border-line') + '">' + esc(c.cls) + '반</button>';
+                }).join('') + '</div>';
+            }
+            const cards = classes.map(function (c) {
+                const list = c.list.filter(function (s) { return (!word || s.name.indexOf(word) >= 0) && (!S.keyOnly || isKey[s.id]); });
+                if (word && !list.length) return '';
+                const keys = c.list.filter(function (s) { return isKey[s.id]; }).length;
+                return '<section class="' + (!filtered && c.cls !== S.cls ? 'hidden lg:block ' : '') + 'bg-white rounded-xl border border-line overflow-hidden">' +
+                    '<div class="px-4 py-3 border-b border-line bg-board-soft">' +
+                    '<div class="flex items-baseline justify-between gap-2"><h2 class="text-lg font-bold">' + esc(c.cls) + '반</h2><span class="num text-sm">평균 <b>' + c.avg + '</b></span></div>' +
+                    '<p class="num text-sm text-sub">' + c.list.length + '명 (남 ' + c.boys + ', 여 ' + c.girls + ')' + (keys ? ' <b class="ml-1 text-violet-800">★ 주요 ' + keys + '명</b>' : '') + '</p></div>' +
+                    '<div class="divide-y divide-line">' + list.map(function (s) {
+                        const on = s.id === S.sel;
+                        return '<button data-act="pick" data-v="' + esc(s.id) + '" class="w-full flex items-center gap-2 px-4 py-2 text-left hover:brightness-95 ' + (isKey[s.id] || on ? '' : 'bg-white ') +
+                            (isKey[s.id] ? 'bg-violet-100 ' : on ? 'bg-board-soft ' : '') + (on ? 'ring-2 ring-inset ring-board ' : '') + (S.moved[s.id] ? 'flash' : '') + '">' +
+                            '<span class="num w-6 shrink-0 text-right text-sub">' + esc(s.num) + '</span>' +
+                            '<span class="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1"><span class="' + (isKey[s.id] ? 'font-bold' : 'font-medium') + '">' + esc(s.name) + '</span>' + star(s.id) + genderChip(s.gender) +
+                            (marked[s.id] || []).map(function (reason) {
+                                return '<span class="rounded bg-amber-200 text-amber-950 text-xs font-semibold px-1.5 py-0.5">' + esc(reason) + '</span>';
+                            }).join('') + '</span>' +
+                            '<span class="num ml-auto shrink-0">' + (s.score === null ? '-' : s.score) + '</span></button>';
+                    }).join('') + (list.length ? '' : '<p class="px-4 py-3 text-sub">주요 학생 없음</p>') + '</div></section>';
+            }).join('');
+            if (S.keyOnly && !keyCount) html += '<p class="mb-3 text-sub">등록된 주요 학생이 없습니다. 명단에서 학생을 누른 뒤 [주요 학생 등록]을 눌러 주세요.</p>';
+            html += cards ? '<div class="grid gap-3 lg:grid-cols-[repeat(auto-fill,minmax(270px,1fr))] items-start">' + cards + '</div>'
+                : '<p class="mt-10 text-center text-sub">\'' + esc(word) + '\' 이름의 학생이 없습니다.</p>';
+            $('view').innerHTML = html;
+        }
+
+        /* ---- 5-2. 맞교환 후보 패널 ---- */
+        function renderPanel() {
+            const a = S.sel && byId[S.sel];
+            const panel = $('panel');
+            panel.classList.toggle('hidden', !a);
+            panel.classList.toggle('flex', !!a);
+            $('panelShade').classList.toggle('hidden', !a);
+            $('main').classList.toggle('lg:pr-[444px]', !!a);
+            if (!a) return;
+
+            const oldList = $('candList');
+            const scroll = oldList && panel.dataset.id === a.id ? oldList.scrollTop : 0; // 동기화되어도 스크롤 위치 유지
+            panel.dataset.id = a.id;
+
+            // 후보 조건: 같은 학년, 다른 반, 같은 성별, 기준성적 차이 100점 이내
+            let cands = [];
+            if (a.gender && a.score !== null) {
+                cands = S.data.students.filter(function (b) {
+                    return b.grade === a.grade && b.cls && b.cls !== a.cls && b.gender === a.gender && b.score !== null && Math.abs(b.score - a.score) <= S.data.gap;
+                }).map(function (b) { return { s: b, diff: b.score - a.score, sim: simulate(a, b) }; })
+                    .sort(function (x, y) { return x.sim.blocked - y.sim.blocked || Math.abs(x.diff) - Math.abs(y.diff) || natural(x.s.cls, y.s.cls); });
+            }
+            const clsNames = cands.map(function (c) { return c.s.cls; }).filter(function (v, i, arr) { return arr.indexOf(v) === i; }).sort(natural);
+            if (clsNames.indexOf(S.candCls) < 0) S.candCls = '';
+            const shown = cands.filter(function (c) { return !S.candCls || c.s.cls === S.candCls; });
+
+            const mine = S.data.conditions.filter(function (c) { return c.members.indexOf(a.id) >= 0; });
+            const empty = !a.gender ? '성별이 입력되지 않아 후보를 찾을 수 없습니다. 시트에서 성별을 입력해 주세요.'
+                : a.score === null ? '기준성적이 입력되지 않아 후보를 찾을 수 없습니다. 시트에서 기준성적을 입력해 주세요.'
+                    : '기준성적 차이가 ' + S.data.gap + '점 이내인 다른 반 ' + (a.gender === '남' ? '남학생' : '여학생') + '이 없습니다.';
+
+            panel.innerHTML =
+                '<div class="px-5 pt-4 pb-3 border-b border-line">' +
+                '<div class="flex items-start justify-between gap-2"><div><p class="text-sm text-sub">교체할 학생</p>' +
+                '<h2 class="text-xl font-bold flex items-center gap-2">' + esc(a.name) + star(a.id) + genderChip(a.gender) + '</h2></div>' +
+                '<button data-act="closePanel" class="-mr-2 px-3 rounded-lg font-medium text-sub hover:bg-paper">닫기</button></div>' +
+                '<p class="num mt-1">' + esc(seatText(a)) + ', 기준성적 <b>' + (a.score === null ? '-' : a.score) + '</b>' +
+                (a.prev[1] ? '<span class="text-sub">, 이전 ' + esc(a.prev[0] ? a.prev[0] + '학년 ' : '') + esc(a.prev[1]) + '반</span>' : '') + '</p>' +
+                '<button data-act="toggleKey" data-v="' + esc(a.id) + '" aria-pressed="' + !!isKey[a.id] + '" class="mt-2 px-3 rounded-lg border font-medium ' + (isKey[a.id] ? 'bg-violet-100 border-violet-300 text-violet-900' : 'border-line text-violet-800 hover:bg-violet-50') + '">' + (isKey[a.id] ? '★ 주요 학생 해제' : '☆ 주요 학생 등록') + '</button>' +
+                mine.map(function (c) {
+                    const bad = violatingPairs(c, nowSeat).some(function (p) { return p.split('|').indexOf(a.id) >= 0; });
+                    return '<p class="mt-1.5 text-sm rounded-md px-2 py-1 ' + (bad ? 'bg-amber-200 text-amber-950 font-medium' : 'bg-paper text-sub') + '">' + (bad ? '지켜지지 않음, ' : '') + esc(condText(c)) + '</p>';
+                }).join('') + '</div>' +
+                (cands.length ? '<div class="no-bar flex gap-2 overflow-x-auto px-5 py-3 border-b border-line">' + [''].concat(clsNames).map(function (v) {
+                    const on = v === S.candCls;
+                    const n = v ? cands.filter(function (c) { return c.s.cls === v; }).length : cands.length;
+                    return '<button data-act="candCls" data-v="' + esc(v) + '" aria-pressed="' + on + '" class="num shrink-0 px-3 rounded-full text-sm font-medium border ' + (on ? 'bg-board text-white border-board' : 'border-line') + '">' + (v ? esc(v) + '반' : '전체') + ' ' + n + '</button>';
+                }).join('') + '</div>' : '') +
+                '<div id="candList" class="flex-1 overflow-y-auto divide-y divide-line">' + (shown.length ? shown.map(candRow).join('') : '<p class="p-6 text-center text-sub leading-relaxed">' + empty + '</p>') + '</div>';
+            $('candList').scrollTop = scroll;
+        }
+
+        // 후보 한 줄
+        function candRow(c) {
+            const s = c.s;
+            const diff = round1(c.diff);
+            // 조건 이름을 그대로 보여줍니다. 예: '분리 배치 주의', '쌍둥이 해결' (같은 이름은 한 번만 표시)
+            const tags = function (conds, word, style) {
+                return conds.map(function (x) { return x.reason; })
+                    .filter(function (v, i, arr) { return arr.indexOf(v) === i; })
+                    .map(function (reason) { return '<span class="rounded text-xs font-semibold px-1.5 py-0.5 ' + style + '">' + esc(reason) + ' ' + word + '</span>'; }).join('');
+            };
+            const tag = (c.sim.blocked ? '<span class="rounded bg-red-100 text-red-900 text-xs font-semibold px-1.5 py-0.5">교체 불가</span>' : '') +
+                tags(c.sim.broken, '주의', 'bg-amber-200 text-amber-950') + tags(c.sim.fixed, '해결', 'bg-emerald-100 text-emerald-900');
+            return '<button data-act="' + (c.sim.blocked ? 'why' : 'confirm') + '" data-v="' + esc(s.id) + '" class="w-full px-5 py-2.5 flex items-center gap-3 text-left hover:bg-board-soft ' + (c.sim.blocked ? 'bg-paper text-sub' : isKey[s.id] ? 'bg-violet-100' : '') + '">' +
+                '<span class="min-w-0"><span class="flex flex-wrap items-center gap-1.5"><b class="font-semibold">' + esc(s.name) + '</b>' + star(s.id) + tag + '</span>' +
+                '<span class="num block text-sm text-sub">' + esc(seatText(s)) + '</span></span>' +
+                '<span class="num ml-auto text-right shrink-0"><span class="block font-semibold">' + s.score + '</span>' +
+                '<span class="block text-sm text-sub">' + (diff === 0 ? '차이 없음' : (diff > 0 ? '+' : '-') + Math.abs(diff)) + '</span></span></button>';
+        }
+
+        /* ---- 5-3. 교체 확인 창 ---- */
+        function openConfirm(bId) {
+            const a = byId[S.sel], b = byId[bId];
+            if (!a || !b) return;
+            const sim = simulate(a, b);
+            const person = function (s, to) {
+                return '<div class="rounded-xl border border-line p-3"><p class="font-bold text-lg">' + esc(s.name) + ' ' + star(s.id) + '</p><p class="num text-sm text-sub">기준성적 ' + s.score + '</p>' +
+                    '<p class="num mt-2">' + esc(s.cls) + '반 → <b class="text-board text-lg">' + esc(to.cls) + '반</b></p></div>';
+            };
+            openModal('<h2 class="text-lg font-bold">두 학생을 교체할까요?</h2>' +
+                '<div class="mt-3 grid grid-cols-2 gap-2">' + person(a, b) + person(b, a) + '</div>' +
+                (sim.broken.length ? '<div class="mt-3 rounded-lg bg-amber-100 text-amber-950 p-3"><p class="font-bold">교체하면 다음 조건이 지켜지지 않습니다</p>' +
+                    sim.broken.map(function (c) { return '<p class="mt-1">' + esc(condText(c)) + '</p>'; }).join('') + '</div>' : '') +
+                (sim.fixed.length ? '<div class="mt-3 rounded-lg bg-emerald-50 text-emerald-950 p-3"><p class="font-bold">다음 조건이 해결됩니다</p>' +
+                    sim.fixed.map(function (c) { return '<p class="mt-1">' + esc(condText(c)) + '</p>'; }).join('') + '</div>' : '') +
+                '<div class="mt-5 flex gap-2"><button data-act="closeModal" class="flex-1 rounded-lg border border-line font-medium">취소</button>' +
+                '<button data-act="swap" class="flex-1 rounded-lg text-white font-semibold ' + (sim.broken.length ? 'bg-amber-800' : 'bg-board') + '">' + (sim.broken.length ? '확인하고 교체' : '교체하기') + '</button></div>');
+            S.confirm = { a: a, b: b, ack: sim.broken.map(function (c) { return c.id; }) };
+        }
+
+        /* ---- 5-4. 배정 조건 화면 ---- */
+        function memberButtons(c) {
+            return c.members.map(function (id) {
+                const s = byId[id];
+                return '<button data-act="pick" data-v="' + esc(id) + '" class="num px-3 rounded-lg border border-line bg-white hover:bg-board-soft"><b class="font-semibold">' + esc(s.name) + '</b> <span class="text-sm text-sub">' + esc(s.cls) + '반</span></button>';
+            }).join('');
+        }
+        function renderConditions() {
+            const all = gradeConditions();
+            const bad = currentViolations();
+            const pairs = similarPairs();
+            let html = '<div class="max-w-3xl">' +
+                '<button data-act="openForm" class="w-full sm:w-auto px-6 rounded-lg bg-board text-white font-semibold">조건 등록</button>';
+
+            html += '<h2 class="mt-6 text-lg font-bold">지켜지지 않은 조건 ' + bad.length + '건</h2>';
+            html += bad.length ? '<p class="text-sm text-sub">학생을 누르면 맞교환할 수 있는 후보가 나옵니다.</p>' + bad.map(function (c) {
+                return '<div class="mt-2 rounded-xl bg-amber-100 p-3"><p class="font-semibold text-amber-950">' + esc(c.reason) + ', ' + (c.type === '분리' ? '다른 반이어야 하는데 같은 반입니다' : '같은 반이어야 하는데 다른 반입니다') + '</p>' +
+                    '<div class="mt-2 flex flex-wrap gap-2">' + memberButtons(c) + '</div></div>';
+            }).join('') : '<p class="mt-1 text-sub">등록된 조건이 모두 지켜지고 있습니다.</p>';
+
+            html += '<h2 class="mt-8 text-lg font-bold">등록된 조건 ' + all.length + '건</h2>';
+            html += all.length ? '<div class="mt-2 bg-white rounded-xl border border-line divide-y divide-line">' + all.map(function (c) {
+                return '<div class="p-3 flex items-start gap-2"><div class="min-w-0 flex-1"><p class="font-semibold">' + esc(c.reason) +
+                    ' <span class="font-normal text-sub">' + [typeNote(c), c.level === '차단' ? '교체 불가' : ''].filter(String).join(', ') + '</span></p>' +
+                    '<p class="num mt-0.5">' + c.members.map(function (id) { return esc(byId[id].name) + ' <span class="text-sm text-sub">' + esc(byId[id].cls) + '반</span>'; }).join(', ') + '</p>' +
+                    (c.broken ? '<p class="mt-1 text-sm text-red-800 font-medium">명단과 맞지 않는 학생이 있습니다(' + esc(c.names.join(', ')) + '). 삭제하고 다시 등록해 주세요.</p>' : '') +
+                    (c.memo ? '<p class="mt-0.5 text-sm text-sub">' + esc(c.memo) + '</p>' : '') + '</div>' +
+                    (c.auto ? '<span class="text-sm text-sub py-2.5 px-2">자동</span>' : '<button data-act="askDelete" data-v="' + esc(c.id) + '" class="px-3 rounded-lg text-red-800 font-medium hover:bg-red-50">삭제</button>') + '</div>';
+            }).join('') + '</div>' : '<p class="mt-1 text-sub">분리 배치, 함께 배치, 쌍둥이 조건을 등록해 주세요.</p>';
+
+            if (pairs.length) {
+                html += '<h2 class="mt-8 text-lg font-bold">이름이 비슷한 학생 ' + pairs.length + '쌍</h2>' +
+                    '<p class="text-sm text-sub">다른 반으로 나누어야 하면 [분리 등록]을 누르세요.</p>' +
+                    '<div class="mt-2 bg-white rounded-xl border border-line divide-y divide-line">' + pairs.slice(0, 50).map(function (p) {
+                        const same = p[0].cls === p[1].cls;
+                        return '<div class="px-3 py-1.5 flex items-center gap-2"><p class="num flex-1">' + esc(p[0].name) + ' <span class="text-sm text-sub">' + esc(p[0].cls) + '반</span>, ' + esc(p[1].name) + ' <span class="text-sm text-sub">' + esc(p[1].cls) + '반</span>' +
+                            (same ? ' <span class="rounded bg-amber-200 text-amber-950 text-xs font-semibold px-1.5 py-0.5">같은 반</span>' : '') + '</p>' +
+                            '<button data-act="askSimilar" data-v="' + esc(p[0].id + '|' + p[1].id) + '" class="shrink-0 px-3 rounded-lg font-medium text-board hover:bg-board-soft">분리 등록</button></div>';
+                    }).join('') + '</div>' + (pairs.length > 50 ? '<p class="mt-1 text-sm text-sub">같은 반인 쌍부터 50쌍만 표시합니다.</p>' : '');
+            }
+            $('view').innerHTML = html + '</div>';
+        }
+
+        /* ---- 5-5. 조건 등록 창 ---- */
+        function openForm() {
+            const rule = S.data.rules[0];
+            const form = { reason: rule.reason, type: rule.types[0], members: [], memo: '' };
+            openModal('<h2 class="text-lg font-bold">조건 등록</h2>' +
+                '<div id="fReason" class="mt-3 grid grid-cols-2 gap-2"></div><div id="fType"></div>' +
+                '<label for="fSearch" class="block mt-4 font-semibold">학생 선택 (2명 이상)</label><div id="fChips" class="mt-1 flex flex-wrap gap-2"></div>' +
+                '<input id="fSearch" type="search" autocomplete="off" placeholder="이름으로 검색" class="mt-2 w-full h-11 rounded-lg border border-line px-3 text-base">' +
+                '<div id="fResults" class="mt-1 max-h-48 overflow-y-auto divide-y divide-line"></div>' +
+                '<label for="fMemo" class="block mt-4 font-semibold">메모 (선택)</label><input id="fMemo" maxlength="100" class="mt-1 w-full h-11 rounded-lg border border-line px-3 text-base">' +
+                '<p id="fError" role="alert" class="mt-2 text-red-800 font-medium"></p>' +
+                '<div class="mt-3 flex gap-2"><button data-act="closeModal" class="flex-1 rounded-lg border border-line font-medium">취소</button><button data-act="saveForm" class="flex-1 rounded-lg bg-board text-white font-semibold">등록</button></div>');
+            S.form = form;
+            $('fSearch').addEventListener('input', renderForm);
+            renderForm();
+        }
+        function renderForm() {
+            const f = S.form;
+            const rule = S.data.rules.filter(function (r) { return r.reason === f.reason; })[0];
+            f.members = f.members.filter(function (id) { return byId[id]; });
+            $('fReason').innerHTML = S.data.rules.map(function (r) {
+                const on = r.reason === f.reason;
+                return '<button data-act="fReason" data-v="' + esc(r.reason) + '" aria-pressed="' + on + '" class="rounded-lg border px-3 py-2 text-left ' + (on ? 'border-board bg-board-soft ring-1 ring-board' : 'border-line') + '"><b class="font-semibold">' + esc(r.reason) + '</b><span class="block text-xs text-sub">' + esc(r.desc) + '</span></button>';
+            }).join('');
+            $('fType').innerHTML = rule.types.length > 1 ? '<div class="mt-3 grid grid-cols-2 gap-2">' + rule.types.map(function (t) {
+                const on = t === f.type;
+                return '<button data-act="fType" data-v="' + t + '" aria-pressed="' + on + '" class="rounded-lg border font-medium ' + (on ? 'bg-board text-white border-board' : 'border-line') + '">' + (t === '분리' ? '다른 반으로' : '같은 반으로') + '</button>';
+            }).join('') + '</div>' : '';
+            $('fChips').innerHTML = f.members.map(function (id) {
+                return '<button data-act="fRemove" data-v="' + esc(id) + '" aria-label="' + esc(byId[id].name) + ' 선택 취소" class="num px-3 rounded-full bg-board text-white">' + esc(byId[id].name) + ' ' + esc(byId[id].cls) + '반 ×</button>';
+            }).join('');
+            const word = $('fSearch').value.trim();
+            const found = word ? gradeStudents().filter(function (s) { return s.name.indexOf(word) >= 0 && f.members.indexOf(s.id) < 0; }).slice(0, 30) : [];
+            $('fResults').innerHTML = found.map(function (s) {
+                return '<button data-act="fAdd" data-v="' + esc(s.id) + '" class="w-full flex items-center gap-2 px-2 text-left hover:bg-board-soft"><b class="font-semibold">' + esc(s.name) + '</b>' + genderChip(s.gender) + '<span class="num ml-auto text-sub">' + esc(seatText(s)) + '</span></button>';
+            }).join('') || (word ? '<p class="p-2 text-sub">찾는 학생이 없습니다.</p>' : '');
+        }
+
+        /* ---- 5-6. 교체 이력 화면 ---- */
+        function renderHistory() {
+            const list = S.data.history;
+            $('view').innerHTML = '<div class="max-w-3xl">' + (list.length ? '<div class="bg-white rounded-xl border border-line divide-y divide-line">' + list.map(function (h) {
+                const undone = h.status === '되돌림';
+                const body = h.status === '번호정리' ? '<p class="font-semibold">' + esc(h.a) + ' 번호를 가나다순으로 정리</p>'
+                    : '<p class="num ' + (undone ? 'line-through text-sub' : '') + '"><b class="font-semibold">' + esc(h.a) + '</b> ' + esc(h.aFrom) + ' → ' + esc(h.aTo) + '</p>' +
+                    '<p class="num ' + (undone ? 'line-through text-sub' : '') + '"><b class="font-semibold">' + esc(h.b) + '</b> ' + esc(h.bFrom) + ' → ' + esc(h.bTo) + '</p>';
+                return '<div class="p-3 flex items-center gap-2"><div class="min-w-0 flex-1">' + body +
+                    '<p class="num mt-0.5 text-sm text-sub">' + esc(h.time) + (h.user ? ', ' + esc(h.user) : '') + '</p></div>' +
+                    (h.status === '적용' ? '<button data-act="askUndo" data-v="' + esc(h.id) + '" class="shrink-0 px-3 rounded-lg border border-line font-medium hover:bg-board-soft">되돌리기</button>' : undone ? '<span class="shrink-0 text-sm text-sub">되돌림</span>' : '') + '</div>';
+            }).join('') + '</div>' : '<p class="mt-10 text-center text-sub">아직 교체한 내역이 없습니다.</p>') + '</div>';
+        }
+
+        /* ============================================================
+         *  6. 버튼 동작 (data-act 값에 따라 실행)
+         * ============================================================ */
+        const ACTIONS = {
+            tab: function (v) { S.tab = v; S.sel = null; S.moved = {}; render(); window.scrollTo(0, 0); },
+            cls: function (v) { S.cls = v; renderClasses(); },
+            pick: function (v) { S.sel = v; S.candCls = ''; S.moved = {}; render(); },
+            candCls: function (v) { S.candCls = v; renderPanel(); $('candList').scrollTop = 0; },
+            closePanel: function () { S.sel = null; render(); },
+            closeModal: closeModal,
+            keyOnly: function () { S.keyOnly = !S.keyOnly; renderClasses(); },
+            toggleKey: function (v) { save(byId[v].name + ' 학생을 주요 학생' + (isKey[v] ? '에서 해제했습니다' : '으로 등록했습니다'), 'setKeyStudent', v, !isKey[v]); },
+            confirm: openConfirm,
+            why: function (v) {
+                const sim = simulate(byId[S.sel], byId[v]);
+                showNotice('교체할 수 없습니다', '교체하면 반드시 지켜야 하는 다음 조건을 어기게 됩니다.\n' + sim.broken.filter(function (c) { return c.level === '차단'; }).map(condText).join('\n'));
+            },
+            swap: async function () {
+                const c = S.confirm;
+                if (!c) return;
+                const pos = function (s) { return { id: s.id, cls: s.cls, num: s.num }; };
+                const ok = await save(c.a.name + ', ' + c.b.name + ' 학생을 교체했습니다', 'swapStudents', { a: pos(c.a), b: pos(c.b), ack: c.ack });
+                if (!ok) return;
+                S.sel = null;
+                S.cls = byId[c.a.id].cls; // 옮겨 간 반을 바로 보여줍니다.
+                render();
+                const row = document.querySelector('#view [data-act="pick"][data-v="' + c.a.id + '"]');
+                if (row) row.scrollIntoView({ block: 'center' });
+            },
+            askUndo: function (v) {
+                const h = S.data.history.filter(function (x) { return x.id === v; })[0];
+                const a = h && byId[h.aId], b = h && byId[h.bId];
+                const broken = a && b ? simulate(a, b).broken : []; // 되돌리면 어기게 되는 조건도 미리 알려줍니다.
+                askConfirm('이 교체를 되돌릴까요?', '두 학생의 반과 번호를 다시 서로 바꿉니다.' +
+                    (broken.length ? '\n\n되돌리면 다음 조건이 지켜지지 않습니다.\n' + broken.map(condText).join('\n') : ''), '되돌리기', 'undo', v);
+            },
+            undo: function (v) { save('교체를 되돌렸습니다', 'undoSwap', v); },
+            askRenumber: function () { askConfirm(S.grade + '학년 번호를 다시 매길까요?', '모든 반의 번호를 남녀 구분 없이 성명 가나다순으로 1번부터 다시 매깁니다.\n맞교환을 모두 마친 뒤 실행하는 것이 좋습니다.', '다시 매기기', 'renumber', S.grade); },
+            renumber: function (v) { save('번호를 가나다순으로 정리했습니다', 'renumberGrade', v); },
+            openForm: openForm,
+            fReason: function (v) { S.form.reason = v; S.form.type = S.data.rules.filter(function (r) { return r.reason === v; })[0].types[0]; renderForm(); },
+            fType: function (v) { S.form.type = v; renderForm(); },
+            fAdd: function (v) { S.form.members.push(v); $('fSearch').value = ''; $('fError').textContent = ''; renderForm(); $('fSearch').focus(); },
+            fRemove: function (v) { S.form.members = S.form.members.filter(function (id) { return id !== v; }); renderForm(); },
+            saveForm: function () {
+                if (S.form.members.length < 2) { $('fError').textContent = '학생을 2명 이상 선택해 주세요.'; return; }
+                save('조건을 등록했습니다', 'addCondition', { reason: S.form.reason, type: S.form.type, members: S.form.members, memo: $('fMemo').value });
+            },
+            // 이름이 비슷한 학생: 확인을 받은 뒤 '동명이인(다른 반)' 조건으로 등록합니다.
+            askSimilar: function (v) {
+                const p = v.split('|').map(function (id) { return byId[id]; });
+                if (!p[0] || !p[1]) return;
+                askConfirm('두 학생을 분리 등록할까요?', p.map(function (s) { return s.name + ' (' + seatText(s) + ')'; }).join('\n') +
+                    '\n\n서로 다른 반이어야 하는 동명이인 조건으로 등록합니다.' +
+                    (p[0].cls === p[1].cls ? ' 지금 같은 반이므로 [지켜지지 않은 조건]에 표시됩니다.' : ''), '등록', 'addSimilar', v);
+            },
+            addSimilar: function (v) { save('분리 조건을 등록했습니다', 'addCondition', { reason: '동명이인', type: '분리', members: v.split('|'), memo: '비슷한 이름' }); },
+            askDelete: function (v) {
+                const c = S.data.conditions.filter(function (x) { return x.id === v; })[0];
+                if (c) askConfirm('이 조건을 삭제할까요?', c.reason + ': ' + c.names.join(', '), '삭제', 'deleteCond', v);
+            },
+            deleteCond: function (v) { save('조건을 삭제했습니다', 'deleteCondition', v); },
+            issues: function () { showNotice('입력을 확인해 주세요', S.data.issues.slice(0, 50).join('\n') + (S.data.issues.length > 50 ? '\n외 ' + (S.data.issues.length - 50) + '건' : '')); },
+            refresh: function () { loadData(false).then(function () { if (S.data) toast('최신 명단입니다'); }).catch(function () { setSync(false); toast('연결을 확인해 주세요'); }); }
+        };
+        document.addEventListener('click', function (e) {
+            const el = e.target.closest('[data-act]');
+            if (el) ACTIONS[el.dataset.act](el.dataset.v);
+        });
+        // 바깥을 누르거나 Esc를 누르면 창을 닫습니다. (조건 등록 중에는 입력이 사라지지 않도록 바깥 클릭은 무시)
+        $('modal').addEventListener('click', function (e) { if (e.target === $('modal') && !S.form) closeModal(); });
+        document.addEventListener('keydown', function (e) {
+            if (e.key !== 'Escape' || S.busy) return;
+            if (modalOpen()) closeModal();
+            else if (S.sel) ACTIONS.closePanel();
+        });
+        $('search').addEventListener('input', renderClasses);
+        $('gradeSelect').addEventListener('change', function (e) { S.grade = e.target.value; S.sel = null; S.cls = ''; render(); });
+
+        /* ============================================================
+         *  7. 시작
+         * ============================================================ */
+        $('view').innerHTML = '<p class="mt-16 text-center text-sub">명단을 불러오고 있습니다…</p>';
+        loadData(false)
+            .then(function () { setSync(true); })
+            .catch(function () {
+                setSync(false);
+                renderEmpty('명단을 불러오지 못했습니다. 잠시 후 자동으로 다시 시도합니다.');
+            })
+            .then(function () { pollTimer = setTimeout(poll, POLL_MS); });
+    </script>
+</body>
+
+</html>

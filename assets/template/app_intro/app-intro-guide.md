@@ -198,6 +198,7 @@ pages/automation/{분류}/{앱이름}.html 소개 페이지를 만들어 줘.
 | `pages/automation/student/seatingarrangement.html` | Apps Script | 구글 시트 템플릿 복사 | 8장 | 3개 (Code.gs, index.html, advanced.html) |
 | `pages/automation/student/reviewmanagement.html` | Apps Script | 구글 시트 템플릿 복사 | 9장 | 4개 (Code.gs, index.html, dbSetup.html, settings.html) |
 | `pages/automation/student/relationmap.html` | Apps Script | 구글 시트 템플릿 복사 | 7장 | 4개 (Code.gs, index.html, settings.html, setup.html) |
+| `pages/automation/student/classswap.html` | Apps Script | 구글 시트 템플릿 복사 | 7장 | 2개 (Code.gs, index.html) |
 
 소스 코드 탭의 원본 파일은 모두 `assets/gas/{앱이름}/` 폴더에 있습니다.
 
