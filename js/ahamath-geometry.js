@@ -57,6 +57,7 @@
        slide A O B T          ∠AOB 를 꼭짓점 T 까지 밀어 옮기기
        spin A O B C 각도      ∠AOB 를 점 C 를 중심으로 돌리기
        glide 40,0 A B C       삼각형 ABC 를 (40, 0) 만큼 밀어 옮기기
+       turn O 각도 A B 반지름   부채꼴 OAB 를 중심 O 둘레로 돌리기 (+ 는 시계 반대 방향)
        clear                  앞 단계 그림을 흐리게
      모양 꼬리표 : 명령 뒤에 .꼬리표 를 붙입니다.  예) seg.hl.dash A B
        hl 파랑  c2 주황  c3 초록  c4 분홍  gray 회색  faint 연회색
@@ -122,7 +123,7 @@
         '.geo .gs.on .gd{stroke-dashoffset:0}',
         '.geo .gs .gf{opacity:0;transition:opacity .45s ease}',
         '.geo .gs.on .gf{opacity:1}',
-        /* 움직이는 조각(slide · spin · glide)의 이동은 JS(requestAnimationFrame)가 transform 속성으로 그려요 */
+        /* 움직이는 조각(slide · spin · glide · turn)의 이동은 JS(requestAnimationFrame)가 transform 속성으로 그려요 */
         '.geo.g-instant *{transition:none !important}',
         '.geo .g-cap{text-align:center;font-weight:700;margin:.6rem 0 0;opacity:0;transition:opacity .4s ease}',
         '.geo .g-cap.on{opacity:1}',
@@ -474,6 +475,17 @@
             const list = tok.slice(2).map(function (n) { return xy(pointOf(n, pts)); });
             return '<g class="' + cls('g-mv', styles.length ? styles : ['c2'], 'gf') + '" data-mv="' + id + '">' +
                 '<polygon points="' + list.join(' ') + '" class="g-poly"/></g>';
+        }
+
+        if (cmd === 'turn') {
+            const o = p(1);
+            const r = lengthOf(tok[5], pts);
+            const span = angleSpan(p(3), o, p(4));
+            const id = moves.length;
+            moves.push({ deg: -(+tok[2]), cx: o.x, cy: o.y });
+            return '<g class="' + cls('g-mv', styles.length ? styles : ['c2'], 'gf') + '" data-mv="' + id + '">' +
+                '<path d="M' + xy(o) + ' L' + arcPath(o, r, span.from, span.to).slice(1) + ' Z" class="g-poly" ' +
+                'style="fill-opacity:.3;stroke-width:2.4"/></g>';
         }
 
         if (cmd === 'clear') { return ''; }
