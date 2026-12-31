@@ -1095,13 +1095,16 @@
                 </div>
                 <div class="py-3">
                     <div class="rounded-xl border border-line bg-page/40 p-3.5 mb-3 flex flex-wrap items-end gap-3">
-                        <div class="min-w-[260px] flex-[2]">
-                            <label class="field-label text-xs mb-1">활동 기간 필터</label>
-                            <div class="flex items-center gap-2">
-                                <input type="date" id="tvFilterDateFrom" class="field mt-0 py-1.5 text-xs">
-                                <span class="text-ink-muted">~</span>
-                                <input type="date" id="tvFilterDateTo" class="field mt-0 py-1.5 text-xs">
+                        <div class="w-full">
+                            <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+                                <span id="tvActivityLabel" class="field-label text-xs mb-0">모아볼 활동</span>
+                                <div class="flex gap-3 text-xs font-bold text-board">
+                                    <button type="button" id="btnTvSelectAll" class="underline underline-offset-2">전체 선택</button>
+                                    <button type="button" id="btnTvSelectNone" class="underline underline-offset-2">전체 해제</button>
+                                </div>
                             </div>
+                            <div id="tvActivityPills" role="group" aria-labelledby="tvActivityLabel"
+                                class="flex max-h-[22vh] flex-wrap gap-2 overflow-y-auto p-1"></div>
                         </div>
                         <div class="min-w-[160px] flex-1">
                             <label for="tvFilterStudentId" class="field-label text-xs mb-1">학번 검색</label>
@@ -2905,22 +2908,53 @@
 
         // ── 6. 학생별 교사 시점 글 모아보기 & 엑셀(.xlsx) 생성 ──
         $('btnOpenTeacherViewModal').addEventListener('click', () => {
-            $('tvFilterDateFrom').value = '';
-            $('tvFilterDateTo').value = '';
             $('tvFilterStudentId').value = '';
+            renderTvActivityPills();
             renderTvCollectionTable();
             new bootstrap.Modal($('teacherViewCollectionModal')).show();
         });
 
-        $('tvFilterDateFrom').addEventListener('change', renderTvCollectionTable);
-        $('tvFilterDateTo').addEventListener('change', renderTvCollectionTable);
+        $('tvActivityPills').addEventListener('change', renderTvCollectionTable);
+        $('btnTvSelectAll').addEventListener('click', () => setAllTvActivities(true));
+        $('btnTvSelectNone').addEventListener('click', () => setAllTvActivities(false));
         $('tvFilterStudentId').addEventListener('input', renderTvCollectionTable);
 
         let currentTvGroups = [];
 
+        /** 소감문이 기록된 활동을 알약 태그로 그립니다. 활동은 날짜마다 하나라서 날짜로 구분합니다. (처음에는 모두 선택) */
+        function renderTvActivityPills() {
+            const activities = new Map();
+            allReviews.forEach(r => {
+                if (!activities.has(r.date)) {
+                    const name = activityList.find(a => a.date === r.date)?.activity || r.activity || r.date;
+                    activities.set(r.date, { date: r.date, name, count: 0 });
+                }
+                if (String(r.teacherView || '').trim()) activities.get(r.date).count++;
+            });
+            const list = [...activities.values()].sort((a, b) => a.date.localeCompare(b.date));
+            const isDuplicated = name => list.filter(a => a.name === name).length > 1;
+
+            $('tvActivityPills').innerHTML = list.map(a => `
+                <label title="${escapeHtml(a.date)} · 교사 시점 글 ${a.count}건"
+                    class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 text-xs font-bold text-ink-muted transition has-[:checked]:border-board has-[:checked]:bg-board has-[:checked]:text-chalk has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-chalk-yellow/70">
+                    <input type="checkbox" class="tv-activity-check sr-only" value="${escapeHtml(a.date)}" checked>
+                    <span>${escapeHtml(a.name)}${isDuplicated(a.name) ? ` (${escapeHtml(a.date)})` : ''}</span>
+                    <span class="opacity-70">${a.count}</span>
+                </label>`).join('') || '<span class="text-xs text-ink-muted">아직 기록된 활동이 없습니다.</span>';
+        }
+
+        function setAllTvActivities(isChecked) {
+            document.querySelectorAll('.tv-activity-check').forEach(box => { box.checked = isChecked; });
+            renderTvCollectionTable();
+        }
+
+        /** 체크한 활동의 날짜 모음 (표와 엑셀이 함께 씁니다) */
+        function selectedTvDates() {
+            return new Set([...document.querySelectorAll('.tv-activity-check:checked')].map(box => box.value));
+        }
+
         function renderTvCollectionTable() {
-            const from = $('tvFilterDateFrom').value;
-            const to = $('tvFilterDateTo').value;
+            const selectedDates = selectedTvDates();
             const prefix = $('tvFilterStudentId').value.trim();
 
             const orderMap = new Map(studentRoster.map((s, i) => [s.id, i]));
@@ -2928,8 +2962,7 @@
 
             allReviews
                 .filter(r => r.teacherView && r.teacherView.trim())
-                .filter(r => !from || r.date >= from)
-                .filter(r => !to || r.date <= to)
+                .filter(r => selectedDates.has(r.date))
                 .filter(r => !prefix || r.studentId.startsWith(prefix))
                 .forEach(r => {
                     if (!groupMap.has(r.studentId)) groupMap.set(r.studentId, []);
@@ -2952,7 +2985,9 @@
 
             const tbody = $('tvCollectionTbody');
             if (!currentTvGroups.length) {
-                tbody.innerHTML = '<tr><td colspan="4" class="td text-center py-8 text-ink-muted">해당 조건의 교사 시점 글이 없습니다.</td></tr>';
+                const message = !selectedDates.size && allReviews.length
+                    ? '모아볼 활동을 하나 이상 선택해주세요.' : '해당 조건의 교사 시점 글이 없습니다.';
+                tbody.innerHTML = `<tr><td colspan="4" class="td text-center py-8 text-ink-muted">${message}</td></tr>`;
                 return;
             }
 
@@ -2986,12 +3021,10 @@
 
         // 엑셀(.xlsx) 직접 다운로드
         $('btnDownloadXlsx').addEventListener('click', () => {
-            const from = $('tvFilterDateFrom').value;
-            const to = $('tvFilterDateTo').value;
+            const selectedDates = selectedTvDates();
             const prefix = $('tvFilterStudentId').value.trim();
             const rawReviews = allReviews
-                .filter(r => !from || r.date >= from)
-                .filter(r => !to || r.date <= to)
+                .filter(r => selectedDates.has(r.date))
                 .filter(r => !prefix || r.studentId.startsWith(prefix))
                 .sort((a, b) => a.date.localeCompare(b.date) || a.studentId.localeCompare(b.studentId));
             if (!currentTvGroups.length && !rawReviews.length) return customAlert("알림", "다운로드할 데이터가 없습니다.");

@@ -473,7 +473,7 @@
     let selectedIds = new Set();      // (교사) 표에서 선택한 글 ID
     let aiJob = null;                 // (교사) 진행 중인 AI 작업
     let tvGroups = [];                // (교사) '학생별 교사 시점 글' 창에 보이는 학생 묶음
-    let tvRange = { from: '', to: '' };   // (교사) 모아 보기 창에서 고른 활동 날짜 범위 (창을 다시 열어도 유지)
+    let tvExcludedDates = new Set();  // (교사) 모아 보기 창에서 체크를 푼 활동의 날짜 (창을 다시 열어도 유지)
 
     const AI_MAX_RETRY = 2;           // 요청 한도에 걸린 글을 다시 시도하는 횟수
     let AI_RETRY_WAIT_SEC = 20;       // 요청 한도에 걸렸을 때 기다리는 최소 시간(초)
@@ -925,7 +925,7 @@
       currentStudent = { id: '' };
       activityData = []; myReflections = []; adminAllData = []; allStudentsList = [];
       currentDetail = null; detailFilter = 'all';
-      selectedIds = new Set(); tableRecords = []; aiReady = false; missingColumns = []; tvGroups = []; tvRange = { from: '', to: '' };
+      selectedIds = new Set(); tableRecords = []; aiReady = false; missingColumns = []; tvGroups = []; tvExcludedDates = new Set();
       $('bulkBar').classList.add('hidden'); $('bulkBar').classList.remove('flex');
       $('filterId').value = '';
       $('my-list-area').innerHTML = '';
@@ -1911,17 +1911,17 @@
     // ───────── 학생별 교사 시점 글 모아 보기 · 엑셀 받기 ─────────
     /**
      * 교사 시점 글이 있는 소감문을 학생별로 묶습니다.
-     *  - 조건: 학번 앞부분(prefix), 활동 날짜 범위(from ~ to, 시작일·종료일 당일 포함, 비어 있으면 제한 없음)
+     *  - 조건: 학번 앞부분(prefix), 체크를 푼 활동의 날짜(excluded)는 제외 (활동은 날짜마다 하나)
      *  - 정렬: 명단 순서(명단에 없는 학번은 뒤에), 학생 안에서는 날짜순
      */
     function groupTeacherViews(filter) {
-      const f = Object.assign({ prefix: '', from: '', to: '' }, filter);
+      const f = Object.assign({ prefix: '', excluded: new Set() }, filter);
       const order = new Map(allStudentsList.map((id, i) => [id, i]));
       const groups = new Map();
       adminAllData
         .filter(r => r.teacherView && r.teacherView.trim())
         .filter(r => !f.prefix || r.studentId.startsWith(f.prefix))
-        .filter(r => (!f.from || r.date >= f.from) && (!f.to || r.date <= f.to))   // 날짜는 'YYYY-MM-DD' 글자라 크기 비교가 곧 날짜 비교
+        .filter(r => !f.excluded.has(r.date))
         .forEach(r => {
           if (!groups.has(r.studentId)) groups.set(r.studentId, []);
           groups.get(r.studentId).push(r);
@@ -1933,12 +1933,6 @@
           const ob = order.has(b.id) ? order.get(b.id) : Number.MAX_SAFE_INTEGER;
           return oa !== ob ? oa - ob : a.id.localeCompare(b.id);
         });
-    }
-
-    /** '2026-03-01' → '2026.3.1' (기간 안내용) */
-    function dotDateKo(date) {
-      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '');
-      return m ? `${m[1]}.${Number(m[2])}.${Number(m[3])}` : (date || '');
     }
 
     /** '2026-03-12' → '3월 12일' */
@@ -1964,16 +1958,15 @@
         html: `
         <div class="mt-3">
           <div class="flex flex-wrap items-end gap-x-3 gap-y-2">
-            <div class="min-w-[280px] flex-[2]">
-              <div class="flex items-end justify-between gap-2">
-                <span class="field-label">활동 날짜</span>
-                <button id="tvAllDates" type="button" class="text-xs font-bold text-board underline underline-offset-2">전체 기간으로</button>
+            <div class="w-full">
+              <div class="flex flex-wrap items-end justify-between gap-2">
+                <span id="tvActivityLabel" class="field-label">모아 볼 활동</span>
+                <div class="flex gap-3 text-xs font-bold text-board">
+                  <button id="tvSelectAll" type="button" class="underline underline-offset-2">전체 선택</button>
+                  <button id="tvSelectNone" type="button" class="underline underline-offset-2">전체 해제</button>
+                </div>
               </div>
-              <div class="flex items-center gap-2">
-                <input id="tvFrom" type="date" aria-label="활동 시작일" data-enter="off" class="field" value="${esc(tvRange.from)}">
-                <span class="mt-1.5 shrink-0 text-ink-muted" aria-hidden="true">~</span>
-                <input id="tvTo" type="date" aria-label="활동 종료일" data-enter="off" class="field" value="${esc(tvRange.to)}">
-              </div>
+              <div id="tvActivityPills" role="group" aria-labelledby="tvActivityLabel" class="mt-1.5 flex max-h-[22vh] flex-wrap gap-2 overflow-y-auto p-1">${activityPillsHtml()}</div>
             </div>
             <div class="min-w-[160px] flex-1">
               <label class="field-label" for="tvFilter">학번으로 좁히기</label>
@@ -1981,36 +1974,68 @@
             </div>
             <button id="tvDownload" type="button" onclick="downloadTeacherViews()" class="btn btn-primary h-[50px] px-4">엑셀 다운로드</button>
           </div>
-          <p class="mt-1.5 text-xs text-ink-muted">시작일과 종료일 당일 활동도 포함해요. 날짜를 비워 두면 전체 기간의 글을 모아요.</p>
+          <p class="mt-1.5 text-xs text-ink-muted">체크한 활동의 글만 학생별로 이어 붙여요. 숫자는 활동마다 있는 교사 시점 글 수예요.</p>
           <p id="tvSummary" class="mt-3 text-sm font-semibold text-ink-muted"></p>
           <div id="tvList" class="mt-2"></div>
         </div>`,
         buttons: [{ text: '닫기', value: true, variant: 'ghost' }]
       });
-      ['tvFrom', 'tvTo', 'tvFilter'].forEach(id => $(id).addEventListener('input', renderTeacherViewList));
-      ['tvFrom', 'tvTo'].forEach(id => $(id).addEventListener('change', renderTeacherViewList));
-      $('tvAllDates').addEventListener('click', () => {
-        $('tvFrom').value = '';
-        $('tvTo').value = '';
-        renderTeacherViewList();
-      });
+      $('tvFilter').addEventListener('input', renderTeacherViewList);
+      $('tvActivityPills').addEventListener('change', renderTeacherViewList);
+      $('tvSelectAll').addEventListener('click', () => setAllTvActivities(true));
+      $('tvSelectNone').addEventListener('click', () => setAllTvActivities(false));
       renderTeacherViewList();
       return done;
     }
 
-    /** 모아 보기 창의 조건: 학번 앞부분, 활동 시작일, 활동 종료일 */
+    /** 소감문이 기록된 활동을 알약 태그(체크박스)로 만듭니다. 날짜순이고, 이름이 같은 활동끼리는 날짜를 함께 보여 줍니다. */
+    function activityPillsHtml() {
+      const activities = new Map();
+      adminAllData.forEach(r => {
+        if (!activities.has(r.date)) {
+          const saved = activityData.find(a => a.date === r.date);
+          activities.set(r.date, { date: r.date, name: (saved && saved.activity) || r.activity || r.date, count: 0 });
+        }
+        if (oneLine(r.teacherView)) activities.get(r.date).count++;
+      });
+      const list = Array.from(activities.values()).sort((a, b) => a.date.localeCompare(b.date));
+      const isDuplicated = name => list.filter(a => a.name === name).length > 1;
+      return list.map(a => `
+        <label title="${esc(formatDateKo(a.date))}, 교사 시점 글 ${a.count}건"
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 text-xs font-bold text-ink-muted transition has-[:checked]:border-board has-[:checked]:bg-board has-[:checked]:text-chalk has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-chalk-yellow/70">
+          <input type="checkbox" data-enter="off" class="tv-activity-check sr-only" value="${esc(a.date)}" ${tvExcludedDates.has(a.date) ? '' : 'checked'}>
+          <span>${esc(a.name)}${isDuplicated(a.name) ? ` (${esc(shortDateKo(a.date))})` : ''}</span>
+          <span class="opacity-70">${a.count}</span>
+        </label>`).join('') || '<span class="text-xs text-ink-muted">아직 기록된 활동이 없어요.</span>';
+    }
+
+    function tvActivityChecks() {
+      return Array.from(document.querySelectorAll('.tv-activity-check'));
+    }
+
+    function setAllTvActivities(isChecked) {
+      tvActivityChecks().forEach(box => { box.checked = isChecked; });
+      renderTeacherViewList();
+    }
+
+    /** 모아 보기 창의 조건: 학번 앞부분, 체크를 푼 활동의 날짜 */
     function readTvFilter() {
-      return { prefix: $('tvFilter').value.trim(), from: $('tvFrom').value, to: $('tvTo').value };
+      return {
+        prefix: $('tvFilter').value.trim(),
+        excluded: new Set(tvActivityChecks().filter(box => !box.checked).map(box => box.value))
+      };
     }
 
     function renderTeacherViewList() {
       const f = readTvFilter();
-      tvRange = { from: f.from, to: f.to };
-      const badRange = !!(f.from && f.to && f.from > f.to);
-      tvGroups = badRange ? [] : groupTeacherViews(f);
+      tvExcludedDates = f.excluded;
+      const activityCount = tvActivityChecks().length;
+      const checkedCount = activityCount - f.excluded.size;
+      const noneChecked = activityCount > 0 && checkedCount === 0;
+      tvGroups = groupTeacherViews(f);
       const count = tvGroups.reduce((n, g) => n + g.items.length, 0);
       const conditions = [];
-      if (f.from || f.to) conditions.push(`활동 ${f.from ? dotDateKo(f.from) : '처음'} ~ ${f.to ? dotDateKo(f.to) : '끝'}`);
+      if (f.excluded.size) conditions.push(`활동 ${activityCount}개 중 ${checkedCount}개`);
       if (f.prefix) conditions.push(`학번 '${f.prefix}'로 시작`);
       $('tvSummary').textContent = tvGroups.length
         ? `학생 ${tvGroups.length}명, 글 ${count}건${conditions.length ? ` (${conditions.join(', ')})` : ''}`
@@ -2018,10 +2043,10 @@
       $('tvDownload').disabled = !tvGroups.length;
 
       if (!tvGroups.length) {
-        const message = badRange ? '시작일이 종료일보다 늦어요. 활동 날짜를 다시 골라 주세요.'
+        const message = noneChecked ? '모아 볼 활동을 하나 이상 선택해 주세요.'
           : conditions.length ? `고른 조건(${conditions.join(', ')})에 맞는 교사 시점 글이 없어요.`
             : '아직 교사 시점으로 바꾼 글이 없어요. 표에서 글을 선택하고 [교사 시점 일괄 변환]을 눌러 보세요.';
-        $('tvList').innerHTML = `<p class="rounded-xl border border-dashed ${badRange ? 'border-stamp/60 text-stamp' : 'border-line text-ink-muted'} px-4 py-10 text-center text-sm font-semibold">${esc(message)}</p>`;
+        $('tvList').innerHTML = `<p class="rounded-xl border border-dashed border-line text-ink-muted px-4 py-10 text-center text-sm font-semibold">${esc(message)}</p>`;
         return;
       }
 
@@ -2075,7 +2100,7 @@
       return copied;
     }
 
-    /** 지금 창에 보이는 학생들의 교사 시점 글을 엑셀 파일로 내려받습니다. (고른 기간·학번 조건 그대로, 시트 2개: 학생별 모음, 활동별 상세) */
+    /** 지금 창에 보이는 학생들의 교사 시점 글을 엑셀 파일로 내려받습니다. (고른 활동·학번 조건 그대로, 시트 2개: 학생별 모음, 활동별 상세) */
     function downloadTeacherViews() {
       if (!tvGroups.length) return;
       const f = readTvFilter();
@@ -2086,9 +2111,8 @@
         { name: '학생별 모음', columns: [{ header: '학번', width: 10 }, { header: '교사 시점 글', width: 100 }, { header: '글 수', width: 8 }], rows: summaryRows },
         { name: '활동별 상세', columns: [{ header: '학번', width: 10 }, { header: '날짜', width: 12 }, { header: '창체활동', width: 24 }, { header: '교사 시점 글', width: 90 }], rows: detailRows }
       ]);
-      const range = f.from || f.to ? `_${f.from || '처음'}~${f.to || '끝'}` : '';
       const prefix = f.prefix.replace(/[^0-9A-Za-z가-힣]/g, '');
-      downloadFile(bytes, `교사시점_글_모음${range}${prefix ? '_' + prefix : ''}_${todayStamp()}.xlsx`,
+      downloadFile(bytes, `교사시점_글_모음${prefix ? '_' + prefix : ''}_${todayStamp()}.xlsx`,
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       showToast(`엑셀 파일을 내려받았어요. (학생 ${tvGroups.length}명)`);
     }
