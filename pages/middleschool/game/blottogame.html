@@ -313,7 +313,8 @@
                         <div id="student-lobby-area" class="d-none">
                             <div class="spinner-border text-secondary mb-3" role="status"></div>
                             <h5 class="fw-bold text-dark">입장 완료!</h5>
-                            <p class="text-muted mb-0">선생님이 <b>게임 시작</b>을 누를 때까지<br>잠시만 기다려 주세요.</p>
+                            <p class="alert alert-warning fw-bold offline-only d-none" role="status">📶 연결이 끊겼어요. 다시 연결하는 중…</p>
+                            <p class="text-muted mb-0 online-only">선생님이 <b>게임 시작</b>을 누를 때까지<br>잠시만 기다려 주세요.</p>
                         </div>
 
                         <div id="student-input-area" class="d-none">
@@ -330,7 +331,8 @@
                         <div id="student-waiting-area" class="d-none">
                             <div class="spinner-border text-primary mb-3" role="status"></div>
                             <h5 class="fw-bold text-primary" id="student-waiting-title">출전 완료!</h5>
-                            <p class="text-muted" id="student-waiting-desc">다른 참가자가 제출할 때까지 대기 중입니다...</p>
+                            <p class="alert alert-warning fw-bold offline-only d-none" role="status">📶 연결이 끊겼어요. 다시 연결하는 중…</p>
+                            <p class="text-muted online-only" id="student-waiting-desc">다른 참가자가 제출할 때까지 대기 중입니다...</p>
                             <button class="btn btn-outline-secondary mt-2" id="btn-edit-deploy">수정하기</button>
                         </div>
 
@@ -511,12 +513,31 @@
         // =====================================================================
         // 하트비트 (접속 상태 유지)
         // =====================================================================
-        async function startHeartbeat() {
-            if (heartbeatInterval) clearInterval(heartbeatInterval);
+        async function armPlayerDisconnect() {
             try {
                 await onDisconnect(playerRef(currentRoomCode, currentNickname))
                     .update({ status: 'offline' });
             } catch (e) { }
+        }
+
+        /** 연결이 끊긴 동안 대기 화면의 '대기 중' 문구(.online-only) 대신 끊김 안내(.offline-only)를 보여줍니다 */
+        function renderConnection(connected) {
+            document.querySelectorAll('.online-only').forEach(el => el.classList.toggle('d-none', !connected));
+            document.querySelectorAll('.offline-only').forEach(el => el.classList.toggle('d-none', connected));
+        }
+
+        // ★ onDisconnect 예약은 끊길 때 한 번 쓰이고 사라집니다. 다시 연결될 때마다 새로 겁니다.
+        onValue(ref(db, '.info/connected'), async (snap) => {
+            const connected = snap.val() === true;
+            renderConnection(connected);
+            if (!connected || !currentRoomCode || !currentNickname || isKicked || isTeacher) return;
+            await armPlayerDisconnect();
+            updateHeartbeat();
+        });
+
+        async function startHeartbeat() {
+            if (heartbeatInterval) clearInterval(heartbeatInterval);
+            await armPlayerDisconnect();
             updateHeartbeat();
             heartbeatInterval = setInterval(updateHeartbeat, HEARTBEAT_MS);
             document.removeEventListener('visibilitychange', handleVisibility);
