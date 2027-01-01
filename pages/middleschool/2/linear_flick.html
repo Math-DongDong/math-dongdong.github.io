@@ -130,7 +130,7 @@
         /* 판 위에 잠깐 뜨는 안내 */
         .board-toast {
             position: absolute;
-            top: calc(50% - 9px);
+            top: 50%;
             left: 50%;
             transform: translate(-50%, -50%);
             white-space: nowrap;
@@ -645,8 +645,8 @@
         const MAX_TURNS = 30;                      // 양쪽 합계. 넘으면 남은 돌이 많은 쪽 승리
 
         // 기울기: 분자(세로 변화)에 0이 없는 이유는 a = 0이면 일차함수가 아니기 때문입니다
-        const SLOPE_NUMERATORS = [-3, -2, -1, 1, 2, 3];
-        const SLOPE_DENOMINATORS = [1, 2, 3];
+        const SLOPE_NUMERATORS = [-7, -6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6, 7];   // 세로 변화
+        const SLOPE_DENOMINATORS = [1, 2, 3, 4, 5, 6, 7];                              // 가로 변화
         const AIM_DX = 4;                          // 틀린 식이 빗나가는 정도. 작을수록 많이 빗나갑니다
 
         // 힘 게이지
@@ -659,6 +659,7 @@
         const FRICTION = 10;                       // 감속도 (칸/초²)
         const RESTITUTION = 0.95;                  // 반발 계수
         const PHYSICS_DT = 1 / 120;                // 고정 시간 간격 (초)
+        const LINE_STOP_RANGE = 1.6;               // 직선 위의 정수점이 이 거리 안에 있으면 거기서 멈춥니다 (칸)
         const MAX_PHYSICS_TICKS = 1200;
         const SETTLE_TICKS = 24, SHORT_ROLL = 0.5; // 부딪힌 뒤 이보다 짧게 구르는 돌이 정수점에 자리 잡는 시간과 거리 기준
         const OUT_FADE_TICKS = 30;                 // 밖으로 나간 돌이 사라지는 시간
@@ -874,21 +875,15 @@
                     desc: "내 돌을 고르고, 상대 돌까지 가로와 세로로 몇 칸인지 세어 기울기 a를 정합니다. 그다음 y = ax를 위나 아래로 몇 칸 옮겨야 내 돌을 지나는지 세어 b를 정합니다. 직선이 내 돌을 지나지 않으면 틀린 만큼 빗나갑니다!"
                 },
                 {
-                    src: "../../../assets/images/linear_flick/y절편 세기.png",
-                    alt: "내 돌에서 y축까지 기울기대로 세는 방법",
-                    title: "3. b를 쉽게 찾는 방법",
-                    desc: "y = ax가 판 밖에 있으면 내 돌에서 y축까지 기울기대로 세어 보세요. 기울기가 3이면 오른쪽으로 1칸 갈 때마다 위로 3칸입니다. (-2, -1) → (-1, 2) → (0, 5)이므로 b = 5입니다."
-                },
-                {
                     src: "../../../assets/images/linear_flick/힘 정하기.png",
                     alt: "힘 게이지가 움직이는 화면",
-                    title: "4. 힘 정하기",
+                    title: "3. 힘 정하기",
                     desc: "방향을 고르고 [힘 정하기]를 누르면 바가 왔다 갔다 합니다. 원하는 순간에 [쏘기!]를 누르세요. 돌끼리 부딪히면 당구공처럼 튕기고, 모든 돌은 정수점에 멈춥니다."
                 },
                 {
                     src: "../../../assets/images/linear_flick/승리 조건.png",
                     alt: "승리 화면",
-                    title: "5. 승리 조건",
+                    title: "4. 승리 조건",
                     desc: "상대 돌 4개를 모두 좌표평면 밖으로 밀어내면 승리합니다. 세로로는 쏠 수 없어요. x = k는 함수가 아니기 때문입니다. 연결이 15초 넘게 끊기거나 1분 넘게 자리를 비우면 몰수패가 될 수 있습니다."
                 }
             ],
@@ -1589,20 +1584,21 @@
                 if (shooter.isOut) return;
                 const { startX, startY } = shooter;
 
-                if (!isExact) {
-                    const point = nearestGridPoints(shooter.x, shooter.y)
-                        .find(p => isPathClear(startX, startY, p.x, p.y, others));
-                    shooter.stopX = point ? point.x : startX; shooter.stopY = point ? point.y : startY;
-                    return;
-                }
-                // 맞은 식: 입력한 직선 위의 정수점에서만 멈춥니다
-                const [n, d] = reduceFraction(shot.a);
-                let steps = Math.max(1, Math.round(shot.power / Math.sqrt(n * n + d * d)));
-                for (; steps > 0; steps--) {
+                // 맞은 식: 입력한 직선 위의 정수점에서 멈춥니다
+                if (isExact) {
+                    const [n, d] = reduceFraction(shot.a), spacing = Math.sqrt(n * n + d * d);
+                    const steps = Math.max(1, Math.round(shot.power / spacing));
                     const gx = startX + shot.dir * d * steps, gy = startY + shot.dir * n * steps;
-                    if (Math.abs(gx) <= HALF_N && Math.abs(gy) <= HALF_N && isPathClear(startX, startY, gx, gy, others)) break;
+                    if (Math.abs(steps * spacing - shot.power) <= LINE_STOP_RANGE && Math.abs(gx) <= HALF_N && Math.abs(gy) <= HALF_N
+                        && isPathClear(startX, startY, gx, gy, others)) {
+                        shooter.stopX = gx; shooter.stopY = gy;
+                        return;
+                    }
                 }
-                shooter.stopX = startX + shot.dir * d * steps; shooter.stopY = startY + shot.dir * n * steps;
+                // 틀린 식이거나, 5/7처럼 직선 위의 다음 정수점이 너무 멀거나 판 밖이면 가장 가까운 정수점에서 멈춥니다
+                const point = nearestGridPoints(shooter.x, shooter.y)
+                    .find(p => isPathClear(startX, startY, p.x, p.y, others));
+                shooter.stopX = point ? point.x : startX; shooter.stopY = point ? point.y : startY;
                 return;
             }
 
@@ -1797,10 +1793,9 @@
         const canvas = document.getElementById('flick-canvas');
         const ctx = canvas.getContext('2d');
         const BOARD_SPAN = OUT_LIMIT * 2;      // 그리는 범위 (-7.5 ~ 7.5)
-        const LABEL_MARGIN = 18;               // 왼쪽·아래쪽 눈금 숫자 자리
         let cellSize = 24, boardSize = 0;
 
-        function toPixelX(x) { return LABEL_MARGIN + (x + OUT_LIMIT) * cellSize; }
+        function toPixelX(x) { return (x + OUT_LIMIT) * cellSize; }
         function toPixelY(y) { return (OUT_LIMIT - y) * cellSize; }
 
         function initBoard() {
@@ -1810,8 +1805,8 @@
                 ? Math.min(canvas.parentElement.clientWidth || 600, window.innerHeight - 90, 740)
                 : window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches ? window.innerHeight - 14
                     : Math.min(document.documentElement.clientWidth - 24, Math.max(260, window.innerHeight - MOBILE_PANEL_HEIGHT), 620);
-            cellSize = Math.max(14, Math.floor((limit - LABEL_MARGIN) / BOARD_SPAN));
-            boardSize = BOARD_SPAN * cellSize + LABEL_MARGIN;
+            cellSize = Math.max(14, Math.floor(limit / BOARD_SPAN));
+            boardSize = BOARD_SPAN * cellSize;
             const ratio = window.devicePixelRatio || 1, pixels = Math.round(boardSize * ratio);
             if (canvas.width !== pixels) {
                 canvas.width = pixels; canvas.height = pixels;
@@ -1843,6 +1838,25 @@
             ctx.globalAlpha = 1;
         }
 
+        /** 눈금 숫자는 교과서처럼 좌표축 바로 옆에 적습니다. 격자선과 겹쳐도 읽히게 바탕색 테두리를 두릅니다 */
+        function drawAxisLabels() {
+            const gap = Math.max(3, cellSize * 0.14);
+            ctx.font = `bold ${Math.max(9, Math.min(15, cellSize * 0.42))}px "Pretendard Variable", Pretendard, system-ui, sans-serif`;
+            ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(245, 230, 200, 0.95)'; ctx.fillStyle = '#334155';
+            const label = (text, x, y, align, baseline) => {
+                ctx.textAlign = align; ctx.textBaseline = baseline;
+                ctx.strokeText(text, x, y); ctx.fillText(text, x, y);
+            };
+            for (let v = -HALF_N; v <= HALF_N; v++) {
+                if (v === 0) continue;
+                label(v, toPixelX(v), toPixelY(0) + gap, 'center', 'top');
+                label(v, toPixelX(0) - gap, toPixelY(v), 'right', 'middle');
+            }
+            label('O', toPixelX(0) - gap, toPixelY(0) + gap, 'right', 'top');
+            label('x', boardSize - 3, toPixelY(0) - gap, 'right', 'bottom');
+            label('y', toPixelX(0) + gap + 1, 2, 'left', 'top');
+        }
+
         function drawBoard() {
             if (!matchData || !boardSize) return;
             const left = toPixelX(-OUT_LIMIT), side = BOARD_SPAN * cellSize;
@@ -1855,27 +1869,24 @@
                 ctx.fillRect(left, myColor === 'white' ? 0 : side / 2, side, side / 2);
             }
 
-            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-            ctx.font = `bold ${Math.max(9, Math.min(13, cellSize * 0.42))}px "Pretendard Variable", Pretendard, system-ui, sans-serif`;
             for (let v = -HALF_N; v <= HALF_N; v++) {
                 ctx.lineWidth = v === 0 ? 2 : 0.6; ctx.strokeStyle = v === 0 ? '#333' : '#a98a45';
                 ctx.beginPath(); ctx.moveTo(toPixelX(v), 0); ctx.lineTo(toPixelX(v), side); ctx.stroke();
                 ctx.beginPath(); ctx.moveTo(left, toPixelY(v)); ctx.lineTo(left + side, toPixelY(v)); ctx.stroke();
-                ctx.fillStyle = v === 0 ? '#111' : '#666';
-                ctx.fillText(v, toPixelX(v), side + LABEL_MARGIN / 2);
-                ctx.fillText(v, LABEL_MARGIN / 2, toPixelY(v));
             }
             ctx.fillStyle = '#333';
             ctx.beginPath(); ctx.arc(toPixelX(0), toPixelY(0), 3, 0, Math.PI * 2); ctx.fill();
-            ctx.fillText('x', toPixelX(OUT_LIMIT) - 6, toPixelY(0) - 8);
-            ctx.fillText('y', toPixelX(0) + 9, 7);
+            if (!isSetup) drawAxisLabels();
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
 
             if (isSetup) {
                 mySetupStones.forEach(stone => drawStone(stone.x, stone.y, myColor));
                 const veilTop = myColor === 'white' ? side / 2 + 1 : 0;
                 ctx.fillStyle = 'rgba(71, 85, 105, 0.72)'; ctx.fillRect(left, veilTop, side, side / 2 - 1);
                 ctx.fillStyle = '#fff'; ctx.font = `bold ${Math.max(13, cellSize * 0.6)}px "Pretendard Variable", Pretendard, system-ui, sans-serif`;
-                ctx.fillText(matchData.ready?.[otherColor()] ? '상대 배치 완료!' : '상대가 돌을 놓는 중…', left + side / 2, veilTop + side / 4);
+                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText(matchData.ready?.[otherColor()] ? '상대 배치 완료!' : '상대가 돌을 놓는 중…', left + side / 4, veilTop + side / 4);
+                drawAxisLabels();   // 가림막에 숫자가 묻히지 않게 마지막에 그립니다
                 return;
             }
 
@@ -1928,7 +1939,7 @@
         /** 터치한 곳에서 maxDistance칸 안의 가장 가까운 돌 번호(또는 배열 위치) */
         function findNearestStone(event, entries, maxDistance) {
             const rect = canvas.getBoundingClientRect();
-            const x = (event.clientX - rect.left - LABEL_MARGIN) / cellSize - OUT_LIMIT;
+            const x = (event.clientX - rect.left) / cellSize - OUT_LIMIT;
             const y = OUT_LIMIT - (event.clientY - rect.top) / cellSize;
             let nearest = null, nearestDist = maxDistance;
             entries.forEach(([key, stone]) => {
