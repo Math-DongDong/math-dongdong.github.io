@@ -1121,18 +1121,42 @@
             return canvas;
         }
 
+        // 파일 이름에 쓸 수 없는 문자와 직접 입력한 확장자를 정리
+        function cleanFileName(name) {
+            return name.normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\.png\s*$/i, '')
+                .replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 60).trim();
+        }
+
+        // 이미지 이름을 입력받음 (취소하면 null, 비워 두면 기본 이름)
+        async function askFileName() {
+            const now = new Date();
+            const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(value => String(value).padStart(2, '0')).join('-');
+            const defaultName = `성냥개비도감_${date}`;
+            const message = '저장할 이미지 이름을 입력하세요.\n예: 2학년 1반 홍길동';
+            let name;
+            try {
+                const { uiPrompt } = await import('../../../js/ui-dialog.js'); // 사이트 공용 모달
+                name = await uiPrompt('도감 내려받기', message, {
+                    defaultValue: defaultName, confirmText: '내려받기', inputAttrs: { maxlength: 60, 'aria-label': '이미지 이름' }
+                });
+            } catch (error) {
+                name = window.prompt(message, defaultName);
+            }
+            return name === null ? null : cleanFileName(name) || defaultName;
+        }
+
         async function downloadCollection() {
             const button = element('btn-download-collection');
             button.disabled = true;
             try {
+                const fileName = await askFileName();
+                if (fileName === null) return;
                 const canvas = await drawCollection();
                 const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
                 if (!blob) throw new Error('이미지를 만들지 못했습니다.');
-                const now = new Date();
-                const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(value => String(value).padStart(2, '0')).join('-');
                 const link = document.createElement('a');
                 link.href = URL.createObjectURL(blob);
-                link.download = `성냥개비도감_${date}.png`;
+                link.download = `${fileName}.png`;
                 document.body.appendChild(link);
                 link.click();
                 link.remove();
