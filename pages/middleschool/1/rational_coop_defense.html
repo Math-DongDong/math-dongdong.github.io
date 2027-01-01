@@ -494,7 +494,7 @@
         const BASIC_DECK = { easy: 7, normal: 2, hard: 1 };    // 기초: 10문제 가운데 몇 문제씩인지 (기본은 열 종류를 한 번씩 = 5 · 3 · 2)
         const MIX_DOWN = { of: 4, wrong: 2 };                  // 기본에서 최근 4문제 중 2문제 이상 막히면 기초로 (한 판에 10문제도 못 푸는 학생이 많아 빨리 내립니다)
         const MIX_UP = { of: 5, right: 5 };                    // 기초에서 최근 5문제를 모두 한 번에 맞히면 기본으로
-        const MIX_SLOW_MS = 40000;                             // 한 문제를 이만큼 붙잡고 있을 때마다 틀린 것으로 셉니다 (비율을 정할 때만. 정답률과 몬스터에는 영향 없음)
+        const MIX_SLOW_MS = 40000;                             // 한 문제를 이만큼 붙잡고 있으면 첫 힌트를 보여 줍니다. 총력전에서는 그때마다 틀린 것으로도 셉니다 (비율을 정할 때만. 정답률과 몬스터에는 영향 없음)
         const MONSTERS = {
             w01_slime: '슬라임', w02_goblin: '고블린 척후병', w03_skeleton: '뼈다귀 전사', w04_sign_wizard: '부호 마법사',
             w05_orc: '오크 돌격대', w06_shadow_archer: '그림자 궁수', w07_power_golem: '거듭제곱 골렘',
@@ -1130,7 +1130,7 @@
         let waitersCache = {}, isMatching = false, recentTeammates = null;      // recentTeammates: 최근 2판의 팀원 (addRecent)
         let currentTeamId = null, team = null, lastEventSeq = 0, isTicking = false, isSpending = false;
         let questionDeck = [], mix = {};   // 총력전에서 이번에 낼 문제 종류와 학생별 출제 비율
-        let slowTimer = null, isSlow = false;      // 한 문제를 오래 붙잡고 있는지 (총력전)
+        let slowTimer = null, isSlow = false;      // 한 문제를 오래 붙잡고 있는지
         let isHintShown = false;           // 이 문제의 첫 힌트를 이미 봤는지
         let question = null, typed = '', combo = 0, wrongCount = 0, questionAt = 0, isLocked = false;
         let run = null;                    // 이번 판에 내가 푼 것. 웨이브가 바뀔 때와 판이 끝날 때만 DB에 저장합니다
@@ -1982,11 +1982,10 @@
             try { localStorage.setItem(mixKey(), JSON.stringify(mix)); } catch (e) { }
         }
 
-        /** 손을 놓고 있는 학생도 알아챕니다. 기초로 내려가면, 답을 쓰던 중이 아닐 때 바로 쉬운 문제로 바꿉니다 */
+        /** 손을 놓고 있는 학생에게 첫 힌트를 보여 줍니다. 총력전에서는 막힌 것으로도 세고, 기초로 내려가면 답을 쓰던 중이 아닐 때 바로 쉬운 문제로 바꿉니다 */
         function watchSlow() {
             clearInterval(slowTimer);
             isSlow = false;
-            if (!isMixed(team?.topicMode)) return;
             slowTimer = setInterval(() => {
                 if (team?.phase !== 'playing') return clearInterval(slowTimer);
                 if (document.hidden || !isConnected || isLocked) return;
