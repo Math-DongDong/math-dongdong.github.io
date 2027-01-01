@@ -33,6 +33,7 @@
                 {
                     "title": "중2 수학",
                     "items": [
+                        { "name": "일차함수 알까기", "path": "pages/middleschool/2/linear_flick.html" },
                         { "name": "삼각형의 닮음", "path": "pages/middleschool/2/similarity.html" }
                     ]
                 },
