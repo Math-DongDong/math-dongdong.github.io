@@ -511,13 +511,16 @@
             if (!roomCode || !matchId) return false;
             try {
                 const res = await runTransaction(matchRef(roomCode, matchId), (cur) => {
-                    if (!cur || cur.status !== 'playing') return; // 중단
+                    // 경기를 구독하지 않는 화면(교사 강퇴 · 재입장)은 처음에 null을 받습니다.
+                    // 여기서 중단하면 서버 값을 보지도 않고 끝나므로, 그대로 돌려줘 서버 값으로 다시 부르게 합니다.
+                    if (cur === null) return cur;
+                    if (cur.status !== 'playing') return; // 중단
                     cur.status = 'finished';
                     cur.winner = winnerId || null;
                     cur.endReason = reason;
                     return cur;
                 });
-                return res.committed;
+                return res.committed && res.snapshot.exists();
             } catch (e) { return false; }
         }
 
@@ -1075,6 +1078,7 @@
         }
 
         async function enterWaitingRoom() {
+            if (isKicked) return;   // 강퇴·중복 접속된 화면이 다시 줄을 서서 유령으로 매칭되는 것을 막습니다
             navRoomInfo.innerHTML = `방: <b>${escapeHtml(currentRoomCode)}</b> | <b>${escapeHtml(currentNickname)}</b>`;
             document.getElementById('waiting-nickname-display').textContent = currentNickname;
 

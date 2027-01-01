@@ -426,6 +426,7 @@
         // 3. 대기실 · 매칭   ③ ④ 를 지우지 마세요
         // =====================================================================
         async function enterWaitingRoom() {
+            if (isKicked) return;   // 강퇴·중복 접속된 화면이 다시 줄을 서서 유령으로 매칭되는 것을 막습니다
             currentMatchId = null;
             if (unsubMatch) { unsubMatch(); unsubMatch = null; }
             showSection('waiting-section');
@@ -574,13 +575,16 @@
         async function finishMatchAtomic(matchId, winner, reason) {
             try {
                 const res = await runTransaction(matchRef(matchId), (cur) => {
-                    if (!cur || cur.status !== 'playing') return;
+                    // 경기를 구독하지 않는 화면(교사 강퇴 · 재입장)은 처음에 null을 받습니다.
+                    // 여기서 중단하면 서버 값을 보지도 않고 끝나므로, 그대로 돌려줘 서버 값으로 다시 부르게 합니다.
+                    if (cur === null) return cur;
+                    if (cur.status !== 'playing') return;
                     cur.status = 'finished';
                     cur.winner = winner || null;
                     cur.endReason = reason;
                     return cur;
                 });
-                return res.committed;
+                return res.committed && res.snapshot.exists();
             } catch (e) { return false; }
         }
 
@@ -743,6 +747,16 @@
                 btn.onclick = async () => {
                     const id = btn.dataset.id;
                     if (!await customConfirm('강퇴', `${escapeHtml(id)} 학생을 강퇴할까요?`)) return;
+                    // 하던 경기를 먼저 끝냅니다. 그냥 지우면 상대가 끝나지 않는 경기에 남습니다
+                    const matchId = adminPlayers[id]?.currentMatch;
+                    if (matchId) {
+                        currentRoom = adminRoom;   // matchRef · playerRef가 이 방을 가리키게
+                        const m = (await get(matchRef(matchId))).val();
+                        if (m?.status === 'playing') {
+                            await finishMatchAtomic(matchId, m.p1 === id ? m.p2 : m.p1, 'kick');
+                            await settleMatch(matchId, (await get(matchRef(matchId))).val());
+                        }
+                    }
                     await remove(ref(db, `rooms/${adminRoom}/waiting/${id}`)).catch(() => { });
                     await remove(ref(db, `rooms/${adminRoom}/players/${id}`));
                 };
