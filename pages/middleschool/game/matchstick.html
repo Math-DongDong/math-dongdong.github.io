@@ -394,7 +394,10 @@
         <section class="mt-5" aria-labelledby="collection-title">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                 <h2 id="collection-title" class="h4 fw-bold mb-0">📖 성냥개비 도감 <span id="collection-count" class="badge text-bg-warning align-middle"></span></h2>
-                <button id="btn-clear-collection" type="button" class="btn btn-sm btn-outline-secondary"><i class="bi bi-trash3"></i> 도감 비우기</button>
+                <div class="d-flex flex-wrap gap-2">
+                    <button id="btn-download-collection" type="button" class="btn btn-sm btn-warning fw-bold"><i class="bi bi-download"></i> 도감 내려받기</button>
+                    <button id="btn-clear-collection" type="button" class="btn btn-sm btn-outline-secondary"><i class="bi bi-trash3"></i> 도감 비우기</button>
+                </div>
             </div>
             <p class="text-secondary small mb-3">정답을 맞히면 내가 만든 모양이 기록됩니다. 사진을 누르면 다시 볼 수 있어요.</p>
             <div id="collection-grid" class="row row-cols-3 row-cols-sm-4 row-cols-md-6 g-2"></div>
@@ -996,15 +999,21 @@
             ];
         }
 
-        function getPhotoMarkup(item) {
+        // 사진에 담을 막대와 범위 (화면의 도감과 내려받는 이미지가 함께 사용)
+        function getPhoto(item) {
             const shown = createCollectedSticks(item).filter(stick => !stick.removed);
             const points = shown.flatMap(getEnds);
             const { art } = item;
             if (art) points.push({ x: art.x, y: art.y }, { x: art.x + art.w, y: art.y + art.h });
             const xs = points.map(point => point.x), ys = points.map(point => point.y);
             const left = Math.min(...xs) - 12, top = Math.min(...ys) - 12;
+            return { shown, art, left, top, width: Math.max(...xs) + 12 - left, height: Math.max(...ys) + 12 - top };
+        }
+
+        function getPhotoMarkup(item) {
+            const { shown, art, left, top, width, height } = getPhoto(item);
             const length = UNIT - THICKNESS;
-            return `<svg viewBox="${left} ${top} ${Math.max(...xs) + 12 - left} ${Math.max(...ys) + 12 - top}" aria-hidden="true">
+            return `<svg viewBox="${left} ${top} ${width} ${height}" aria-hidden="true">
                 ${art ? `<image href="${art.src}" x="${art.x}" y="${art.y}" width="${art.w}" height="${art.h}"/>` : ''}
                 ${shown.map(stick => `<g transform="translate(${stick.x} ${stick.y}) rotate(${stick.angle})">
                     <rect x="${-length / 2}" y="${-THICKNESS / 2}" width="${length}" height="${THICKNESS}" fill="#f8d995" stroke="#a9803a"/>
@@ -1014,7 +1023,7 @@
         function renderCollection() {
             const count = Object.keys(collection).length;
             element('collection-count').textContent = `${count} / ${PROBLEMS.length}${count === PROBLEMS.length ? ' 완성! 🏆' : ''}`;
-            element('btn-clear-collection').disabled = count === 0;
+            element('btn-clear-collection').disabled = element('btn-download-collection').disabled = count === 0;
             element('collection-grid').innerHTML = PROBLEMS.map(item => `<div class="col">${collection[item.card]
                 ? `<button type="button" class="collection-card is-collected btn btn-light border border-2 border-warning bg-white w-100 p-1 d-flex flex-column" data-card="${item.card}" aria-label="${item.no}번 내가 찾은 답 불러오기">
                     <span class="small fw-bold lh-1 pt-1">${item.no}</span>${getPhotoMarkup(item)}</button>`
@@ -1036,6 +1045,104 @@
         function returnToGame() {
             if (pausedProblem) openProblem(pausedProblem);
             else nextProblem(); // 모두 푼 뒤였다면 완료 화면을 다시 보여 줌
+        }
+
+        /* 도감 전체를 이미지 한 장으로 그림 */
+        async function drawCollection() {
+            const columns = 8, cell = 180, gap = 12, margin = 45, headerHeight = 130, footerHeight = 75;
+            const rows = Math.ceil(PROBLEMS.length / columns);
+            const width = margin * 2 + columns * cell + (columns - 1) * gap;
+            const height = headerHeight + rows * cell + (rows - 1) * gap + footerHeight;
+            const canvas = document.createElement('canvas');
+            const scale = 2; // 인쇄해도 선명하도록 2배 크기
+            canvas.width = width * scale;
+            canvas.height = height * scale;
+            const context = canvas.getContext('2d');
+            const write = (text, x, y, size, color, align = 'center', weight = 700) => {
+                context.font = `${weight} ${size}px "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+                context.fillStyle = color;
+                context.textAlign = align;
+                context.fillText(text, x, y);
+            };
+            context.scale(scale, scale);
+            context.fillStyle = '#ffffff';
+            context.fillRect(0, 0, width, height);
+
+            const count = Object.keys(collection).length;
+            write('성냥개비 도감', margin, 80, 46, '#d97706', 'left');
+            write(`${count} / ${PROBLEMS.length}${count === PROBLEMS.length ? ' 완성!' : ''}`, width - margin, 65, 34, '#1e293b', 'right');
+            write(new Date().toLocaleDateString('ko-KR'), width - margin, 98, 20, '#64748b', 'right', 400);
+
+            for (const [index, item] of PROBLEMS.entries()) {
+                const x = margin + (index % columns) * (cell + gap);
+                const y = headerHeight + Math.floor(index / columns) * (cell + gap);
+                const isCollected = !!collection[item.card];
+                context.fillStyle = isCollected ? '#ffffff' : '#f8fafc';
+                context.fillRect(x, y, cell, cell);
+                context.strokeStyle = isCollected ? '#ffc107' : '#e2e8f0';
+                context.lineWidth = isCollected ? 3 : 1.5;
+                context.strokeRect(x, y, cell, cell);
+                write(item.no, x + cell / 2, y + 22, 16, isCollected ? '#1e293b' : '#94a3b8');
+                if (!isCollected) {
+                    write('?', x + cell / 2, y + cell / 2 + 22, 42, '#cbd5e1');
+                    continue;
+                }
+
+                const photo = getPhoto(item);
+                const boxWidth = cell - 16, boxHeight = cell - 38;
+                const ratio = Math.min(boxWidth / photo.width, boxHeight / photo.height);
+                context.save();
+                context.translate(x + 8 + (boxWidth - photo.width * ratio) / 2, y + 30 + (boxHeight - photo.height * ratio) / 2);
+                context.scale(ratio, ratio);
+                context.translate(-photo.left, -photo.top);
+                if (photo.art) {
+                    const image = new Image();
+                    image.src = photo.art.src;
+                    await image.decode();
+                    context.drawImage(image, photo.art.x, photo.art.y, photo.art.w, photo.art.h);
+                }
+                const length = UNIT - THICKNESS;
+                photo.shown.forEach(stick => {
+                    context.save();
+                    context.translate(stick.x, stick.y);
+                    context.rotate(toRadian(stick.angle));
+                    context.fillStyle = '#f8d995';
+                    context.strokeStyle = '#a9803a';
+                    context.lineWidth = 1;
+                    context.fillRect(-length / 2, -THICKNESS / 2, length, THICKNESS);
+                    context.strokeRect(-length / 2, -THICKNESS / 2, length, THICKNESS);
+                    context.fillStyle = '#c62828';
+                    context.fillRect(-length / 2, -THICKNESS / 2, THICKNESS, THICKNESS);
+                    context.restore();
+                });
+                context.restore();
+            }
+            write('정답으로 가는 길은 여러 갈래! 나만의 기발한 답을 찾아보세요.', width / 2, height - 30, 22, '#92400e');
+            return canvas;
+        }
+
+        async function downloadCollection() {
+            const button = element('btn-download-collection');
+            button.disabled = true;
+            try {
+                const canvas = await drawCollection();
+                const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+                if (!blob) throw new Error('이미지를 만들지 못했습니다.');
+                const now = new Date();
+                const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(value => String(value).padStart(2, '0')).join('-');
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = `성냥개비도감_${date}.png`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+            } catch (error) {
+                console.error(error);
+                window.alert('도감을 내려받지 못했습니다. 잠시 후 다시 시도해 주세요.');
+            } finally {
+                button.disabled = Object.keys(collection).length === 0;
+            }
         }
 
         async function clearCollection() {
@@ -1190,6 +1297,7 @@
             if (photo) openCollected(Number(photo.dataset.card));
         });
         element('btn-return').addEventListener('click', returnToGame);
+        element('btn-download-collection').addEventListener('click', downloadCollection);
         element('btn-clear-collection').addEventListener('click', clearCollection);
 
         renderCollection();
