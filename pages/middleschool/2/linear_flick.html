@@ -218,10 +218,6 @@
             cursor: grab;
         }
 
-        .roulette-wrapper.compact {
-            --item-height: 30px;
-        }
-
         .roulette-wrapper::-webkit-scrollbar {
             display: none;
         }
@@ -273,8 +269,9 @@
             margin: 3px 0;
         }
 
-        /* y절편 칸 */
-        .intercept-box {
+        /* 기울기 · y절편 칸 */
+        .number-box {
+            width: 100%;
             min-width: 52px;
             height: 34px;
             padding: 0 8px;
@@ -285,7 +282,7 @@
             display: block;
         }
 
-        .intercept-box.editing {
+        .number-box.editing {
             border-color: #0d6efd;
             background: #e7f1ff;
         }
@@ -560,18 +557,18 @@
                             <div class="d-flex align-items-center gap-1">
                                 <span class="input-label">기울기<br><b class="fs-6 text-dark">a</b></span>
                                 <div>
-                                    <div class="roulette-wrapper compact" id="roulette-slope-numerator" aria-label="기울기의 분자, 세로 변화"></div>
+                                    <button type="button" class="number-box" id="slope-numerator" aria-label="기울기의 분자, 세로 변화"></button>
                                     <div class="fraction-bar"></div>
-                                    <div class="roulette-wrapper compact" id="roulette-slope-denominator" aria-label="기울기의 분모, 가로 변화"></div>
+                                    <button type="button" class="number-box" id="slope-denominator" aria-label="기울기의 분모, 가로 변화"></button>
                                 </div>
                                 <span class="input-label">세로 변화<br><br>가로 변화</span>
                             </div>
                             <div class="d-flex align-items-center gap-1">
                                 <span class="input-label">y절편<br><b class="fs-6 text-dark">b</b></span>
                                 <div>
-                                    <button type="button" class="intercept-box" id="intercept-numerator" aria-label="y절편의 분자"></button>
+                                    <button type="button" class="number-box" id="intercept-numerator" aria-label="y절편의 분자"></button>
                                     <div class="fraction-bar"></div>
-                                    <button type="button" class="intercept-box" id="intercept-denominator" aria-label="y절편의 분모"></button>
+                                    <button type="button" class="number-box" id="intercept-denominator" aria-label="y절편의 분모"></button>
                                 </div>
                             </div>
                         </div>
@@ -672,9 +669,9 @@
         const TURN_LIMIT_SEC = 60;                 // 한 차례 제한 시간
         const MAX_TURNS = 30;                      // 양쪽 합계. 넘으면 남은 돌이 많은 쪽 승리
 
-        // 기울기: 분자(세로 변화)에 0이 없는 이유는 a = 0이면 일차함수가 아니기 때문입니다
-        const SLOPE_NUMERATORS = [-5, -4, -3, -2, -1, 1, 2, 3, 4, 5];   // 세로 변화
-        const SLOPE_DENOMINATORS = [1, 2, 3, 4, 5];                     // 가로 변화
+        // 좌표가 -7 ~ 7이라 두 돌은 가로·세로로 14칸보다 멀 수 없습니다. 기울기의 분자·분모와 b의 분모는 여기까지 받습니다
+        const MAX_STEP = HALF_N * 2;
+        const MAX_INTERCEPT_DIGITS = 3;            // b의 분자는 세 자리까지 (예: −105)
         const AIM_DX = 4;                          // 틀린 식이 빗나가는 정도. 작을수록 많이 빗나갑니다
 
         // 힘 게이지
@@ -765,7 +762,7 @@
 
         let matchData = null;
         let mySetupStones = [];         // 돌 놓기 중인 내 돌
-        let aimState = { stoneId: null, digits: '', isNegative: false, denominator: 1, editing: 'numerator', isFresh: true, isKeypadOpen: false, dir: 1 };
+        let aimState = createAimState(1);
         let aimedTurn = -1;             // 입력칸을 비운 차례 번호
         let gauge = null;               // 힘 게이지가 움직이는 동안 { startedAt, shot }
         let shotAnimation = null;       // 재생 중인 발사
@@ -891,26 +888,26 @@
             guideTitle: "🎯 일차함수 알까기 — 게임 방법",
             guideSlides: [
                 {
-                    src: "../../../assets/images/linear_flick/돌 놓기.png",
-                    alt: "내 구역에 돌 네 개를 놓는 화면",
+                    src: "../../../assets/images/linear_flick/돌 놓기.gif",
+                    alt: "룰렛으로 좌표를 골라 돌 네 개를 놓고 배치를 끝내는 화면",
                     title: "1. 돌 놓기",
                     desc: "룰렛으로 (x, y)를 골라 내 구역에 돌 4개를 놓습니다. 흑은 x축 아래쪽, 백은 x축 위쪽입니다. 두 사람이 모두 [배치 완료]를 누르면 상대 돌이 나타납니다."
                 },
                 {
-                    src: "../../../assets/images/linear_flick/식 세우기.png",
-                    alt: "기울기와 y절편을 정하는 화면",
+                    src: "../../../assets/images/linear_flick/식 세우기.gif",
+                    alt: "내 돌을 고르고 숫자판으로 기울기와 y절편을 넣는 화면",
                     title: "2. 식 세우기",
-                    desc: "내 돌을 고르고, 상대 돌까지 가로와 세로로 몇 칸인지 세어 기울기 a를 정합니다. 그다음 y = ax를 위나 아래로 몇 칸 옮겨야 내 돌을 지나는지 세어 b를 정합니다. 직선이 내 돌을 지나지 않으면 틀린 만큼 빗나갑니다!"
+                    desc: "내 돌을 고르고, 상대 돌까지 가로와 세로로 몇 칸인지 세어 기울기 a를 정합니다. 상대 돌의 옆을 맞혀도 되니 7/11 대신 1/2처럼 쉬운 기울기를 골라도 좋아요. 그다음 y = ax를 위나 아래로 몇 칸 옮겨야 내 돌을 지나는지 세어 b를 정합니다. 직선이 내 돌을 지나면 돌이 겨냥한 대로 날아갑니다. 직선이 내 돌보다 위로 지나면 겨냥한 곳보다 위로, 아래로 지나면 아래로 빗나가요. 직선이 내 돌에서 멀수록 더 크게 빗나갑니다!"
                 },
                 {
-                    src: "../../../assets/images/linear_flick/힘 정하기.png",
-                    alt: "힘 게이지가 움직이는 화면",
+                    src: "../../../assets/images/linear_flick/힘 정하기.gif",
+                    alt: "힘을 정해 쏜 돌이 상대 돌을 밀어내는 화면",
                     title: "3. 힘 정하기",
                     desc: "방향을 고르고 [힘 정하기]를 누르면 바가 왔다 갔다 합니다. 원하는 순간에 [쏘기!]를 누르세요. 돌끼리 부딪히면 당구공처럼 튕기고, 모든 돌은 정수점에 멈춥니다."
                 },
                 {
-                    src: "../../../assets/images/linear_flick/승리 조건.png",
-                    alt: "승리 화면",
+                    src: "../../../assets/images/linear_flick/승리 조건.gif",
+                    alt: "마지막 상대 돌을 밀어내고 승리하는 화면",
                     title: "4. 승리 조건",
                     desc: "상대 돌 4개를 모두 좌표평면 밖으로 밀어내면 승리합니다. 세로로는 쏠 수 없어요. x = k는 함수가 아니기 때문입니다. 연결이 15초 넘게 끊기거나 1분 넘게 자리를 비우면 몰수패가 될 수 있습니다."
                 }
@@ -1643,11 +1640,11 @@
             return (n < 0 ? '−' : '') + fractionHtml(n, d);
         }
 
-        /** 중학교 표기대로: 1x → x, + (−3) → − 3, b = 0이면 생략. b가 null이면 빈칸 */
+        /** 중학교 표기대로: 1x → x, + (−3) → − 3, b = 0이면 생략. a나 b가 null이면 빈칸 */
         function formatLinearEquation(a, b) {
-            const [n, d] = reduceFraction(a);
-            let html = `y = ${n < 0 ? '−' : ''}${Math.abs(n) === 1 && d === 1 ? '' : fractionHtml(n, d)}x`;
-            if (!b) return html + ' + <span class="blank-box"></span>';
+            const blank = '<span class="blank-box"></span>', [n, d] = a ? reduceFraction(a) : [];
+            let html = a ? `y = ${n < 0 ? '−' : ''}${Math.abs(n) === 1 && d === 1 ? '' : fractionHtml(n, d)}x` : `y = ${blank}x`;
+            if (!b) return `${html} + ${blank}`;
             const [m, e] = reduceFraction(b);
             if (m !== 0) html += ` ${m < 0 ? '−' : '+'} ${fractionHtml(m, e)}`;
             return html;
@@ -2009,22 +2006,23 @@
             ctx.save();
             ctx.beginPath(); ctx.rect(left, 0, side, side); ctx.clip();
 
-            // 마지막으로 쏜 직선: 다음 발사 때까지 옅게 남깁니다
+            const isAiming = currentPanel === 'aim' || currentPanel === 'gauge';
+            // 마지막으로 쏜 직선: 옅게 남기되, 내가 식을 세우는 동안에는 내 도움선과 헷갈리지 않게 숨깁니다
             const last = matchData.last;
-            if (last) {
+            if (last && (shotAnimation || !isAiming)) {
                 drawLine(last.a, last.b, last.exact
                     ? { color: shotAnimation ? 'rgba(25, 135, 84, 0.75)' : 'rgba(25, 135, 84, 0.3)' }
                     : { color: shotAnimation ? 'rgba(220, 53, 69, 0.8)' : 'rgba(220, 53, 69, 0.3)', dash: [7, 6] });
             }
 
             // 자동 힌트: 내가 식을 세우는 동안만
-            const isAiming = currentPanel === 'aim' || currentPanel === 'gauge';
             const aimStone = isAiming && aimState.stoneId ? matchData.stones?.[aimState.stoneId] : null;
-            if (isAiming && myHintLevel !== 'none') {
+            const slope = isAiming ? aimSlope() : null;
+            if (slope && myHintLevel !== 'none') {
                 // 도움선은 늘 하나만: '하'에서 b를 입력하면 y = ax가 y = ax + b로 바뀝니다
                 const intercept = myHintLevel === 'full' ? aimIntercept() : null;
-                if (intercept) drawLine(aimSlope(), intercept, { color: 'rgba(13, 110, 253, 0.95)', width: 2.5, dash: [9, 5] });
-                else drawLine(aimSlope(), [0, 1], { color: 'rgba(13, 110, 253, 0.38)', width: 2.5 });
+                if (intercept) drawLine(slope, intercept, { color: 'rgba(13, 110, 253, 0.95)', width: 2.5, dash: [9, 5] });
+                else drawLine(slope, [0, 1], { color: 'rgba(13, 110, 253, 0.38)', width: 2.5 });
             }
 
             if (shotAnimation) {
@@ -2196,15 +2194,20 @@
         // =====================================================================
         // ② 식 세우기
         // =====================================================================
-        function aimSlope() { return reduceFraction([getRouletteValue('roulette-slope-numerator'), getRouletteValue('roulette-slope-denominator')]); }
-        /** 입력 중인 b. 아직 숫자를 넣지 않았으면 null */
-        function aimIntercept() {
-            if (aimState.digits === '') return null;
-            return [(aimState.isNegative ? -1 : 1) * Number(aimState.digits), aimState.denominator];
+        /** slope · intercept = { digits: 분자(부호 없이), isNegative, denominator }, editing = 숫자판으로 고치는 칸 */
+        function createAimState(dir) {
+            const emptyFraction = () => ({ digits: '', isNegative: false, denominator: '1' });
+            return { stoneId: null, slope: emptyFraction(), intercept: emptyFraction(), editing: { name: 'slope', part: 'numerator' }, isFresh: true, isSignChosen: false, isKeypadOpen: false, dir };
         }
+        /** 입력 중인 분수. 아직 분자를 넣지 않았으면 null */
+        function typedFraction({ digits, isNegative, denominator }) {
+            return digits === '' ? null : reduceFraction([(isNegative ? -1 : 1) * Number(digits), Number(denominator)]);
+        }
+        function aimSlope() { return typedFraction(aimState.slope); }
+        function aimIntercept() { return typedFraction(aimState.intercept); }
 
         function resetAim() {
-            aimState = { stoneId: null, digits: '', isNegative: false, denominator: 1, editing: 'numerator', isFresh: true, isKeypadOpen: false, dir: aimState.dir };
+            aimState = createAimState(aimState.dir);
             const mine = Object.keys(matchData?.stones || {}).filter(id => stoneColor(id) === myColor);
             if (mine.length === 1) aimState.stoneId = mine[0];
         }
@@ -2217,25 +2220,50 @@
             keypad.addEventListener('click', (e) => { const key = e.target.closest('[data-key]')?.dataset.key; if (key) pressKey(key); });
         }
 
+        /** 지금 칸을 다 넣었고 다른 쪽이 비었으면 [확인] 대신 [다음]으로 이어 줍니다 */
+        function nextEmptyFraction() {
+            const { name } = aimState.editing, other = name === 'slope' ? 'intercept' : 'slope';
+            return aimState[name].digits !== '' && aimState[other].digits === '' ? other : null;
+        }
+
         function pressKey(key) {
             if (currentPanel !== 'aim') return;
-            const isNumerator = aimState.editing === 'numerator';
-            if (key === '확인') aimState.isKeypadOpen = false;
-            else if (key === '±') aimState.isNegative = !aimState.isNegative;
+            const { name, part } = aimState.editing, fraction = aimState[name], isNumerator = part === 'numerator';
+            if (key === '확인') {
+                const next = nextEmptyFraction();
+                if (next) { editNumber(next, 'numerator'); return; }
+                aimState.isKeypadOpen = false;
+            } else if (key === '±') { fraction.isNegative = !fraction.isNegative; aimState.isSignChosen = true; }
             else if (key === '⌫') {
-                if (isNumerator) { aimState.digits = aimState.digits.slice(0, -1); if (!aimState.digits) aimState.isNegative = false; }
-                else aimState.denominator = 1;
                 aimState.isFresh = false;
-            } else if (isNumerator) {
-                const typed = aimState.isFresh ? key : aimState.digits + key;
-                aimState.digits = String(Number(typed)).slice(0, 2);
-                aimState.isFresh = false;
-            } else if (key !== '0') aimState.denominator = Number(key);   // 분모는 한 자리, 0은 막습니다
+                if (isNumerator) {
+                    fraction.digits = fraction.digits.slice(0, -1);
+                    if (!fraction.digits) fraction.isNegative = false;
+                } else {
+                    fraction.denominator = fraction.denominator.slice(0, -1);
+                    if (!fraction.denominator) { fraction.denominator = '1'; aimState.isFresh = true; }
+                }
+            } else typeDigit(key, fraction, isNumerator);
             renderAimPanel(); drawBoard();
         }
 
-        function editIntercept(part) {
-            aimState.editing = part; aimState.isFresh = true; aimState.isKeypadOpen = true;
+        function typeDigit(key, fraction, isNumerator) {
+            const typed = Number((aimState.isFresh ? '' : isNumerator ? fraction.digits : fraction.denominator) + key);
+            const isInterceptNumerator = aimState.editing.name === 'intercept' && isNumerator;
+            if (isInterceptNumerator) {
+                if (String(typed).length > MAX_INTERCEPT_DIGITS) return;
+            } else if (typed === 0) {
+                showBoardToast(isNumerator ? '기울기가 0이면 일차함수가 아니에요.' : '분모는 0이 될 수 없어요.');
+                return;
+            } else if (typed > MAX_STEP) { showBoardToast(`${MAX_STEP}까지 넣을 수 있어요.`); return; }
+            // 칸을 다시 누르고 새 수를 넣으면 앞의 −도 지웁니다. ±를 먼저 눌렀으면 그 부호를 씁니다
+            if (isNumerator && aimState.isFresh && !aimState.isSignChosen) fraction.isNegative = false;
+            if (isNumerator) fraction.digits = String(typed); else fraction.denominator = String(typed);
+            aimState.isFresh = false;
+        }
+
+        function editNumber(name, part) {
+            aimState.editing = { name, part }; aimState.isFresh = true; aimState.isSignChosen = false; aimState.isKeypadOpen = true;
             renderAimPanel();
         }
 
@@ -2244,12 +2272,16 @@
             const intercept = aimIntercept(), slope = aimSlope();
             document.getElementById('equation-display').innerHTML = `<span>${formatLinearEquation(slope, intercept)}</span>`;
 
-            const numeratorBox = document.getElementById('intercept-numerator'), denominatorBox = document.getElementById('intercept-denominator');
-            numeratorBox.textContent = (aimState.isNegative ? '−' : '') + (aimState.digits || '?');
-            denominatorBox.textContent = aimState.denominator;
             const showKeypad = isDesktop || aimState.isKeypadOpen;
-            numeratorBox.classList.toggle('editing', showKeypad && aimState.editing === 'numerator');
-            denominatorBox.classList.toggle('editing', showKeypad && aimState.editing === 'denominator');
+            for (const name of ['slope', 'intercept']) {
+                const { digits, isNegative, denominator } = aimState[name];
+                for (const [part, text] of [['numerator', (isNegative ? '−' : '') + (digits || '?')], ['denominator', denominator]]) {
+                    const numberBox = document.getElementById(`${name}-${part}`);
+                    numberBox.textContent = text;
+                    numberBox.classList.toggle('editing', showKeypad && aimState.editing.name === name && aimState.editing.part === part);
+                }
+            }
+            document.querySelector('#keypad [data-key="확인"]').textContent = nextEmptyFraction() ? '다음' : '확인';
             document.getElementById('keypad').classList.toggle('d-none', !showKeypad);
             document.getElementById('aim-actions').classList.toggle('d-none', !isDesktop && aimState.isKeypadOpen);
 
@@ -2259,18 +2291,16 @@
                 button.setAttribute('aria-pressed', aimState.dir === dir);
             }
             const button = document.getElementById('btn-open-gauge');
-            button.disabled = !aimState.stoneId || !intercept || !isConnected;
-            button.textContent = !isConnected ? '연결 중…' : !aimState.stoneId ? '내 돌을 고르세요' : !intercept ? 'b를 입력하세요' : '힘 정하기';
+            button.disabled = !aimState.stoneId || !slope || !intercept || !isConnected;
+            button.textContent = !isConnected ? '연결 중…' : !aimState.stoneId ? '내 돌을 고르세요' : !slope ? 'a를 입력하세요' : !intercept ? 'b를 입력하세요' : '힘 정하기';
         }
 
-        document.getElementById('intercept-numerator').addEventListener('click', () => editIntercept('numerator'));
-        document.getElementById('intercept-denominator').addEventListener('click', () => editIntercept('denominator'));
+        ['slope', 'intercept'].forEach(name => ['numerator', 'denominator'].forEach(part =>
+            document.getElementById(`${name}-${part}`).addEventListener('click', () => editNumber(name, part))));
         document.getElementById('btn-direction-left').addEventListener('click', () => { aimState.dir = -1; renderAimPanel(); });
         document.getElementById('btn-direction-right').addEventListener('click', () => { aimState.dir = 1; renderAimPanel(); });
         document.getElementById('btn-open-gauge').addEventListener('click', startPowerGauge);
         renderKeypad();
-        initRoulette('roulette-slope-numerator', SLOPE_NUMERATORS, 1, () => { renderAimPanel(); drawBoard(); });
-        initRoulette('roulette-slope-denominator', SLOPE_DENOMINATORS, 1, () => { renderAimPanel(); drawBoard(); });
 
         // =====================================================================
         // ③ 힘 게이지
@@ -2286,10 +2316,10 @@
 
         function startPowerGauge() {
             if (currentPanel !== 'aim' || gauge || !isMyTurn() || !isConnected) return;
-            const stone = aimState.stoneId, b = aimIntercept();
-            if (!stone || !matchData.stones?.[stone] || !b) return;
+            const stone = aimState.stoneId, a = aimSlope(), b = aimIntercept();
+            if (!stone || !matchData.stones?.[stone] || !a || !b) return;
             // 게이지가 나온 뒤에는 식과 방향을 바꿀 수 없습니다
-            gauge = { startedAt: performance.now(), shot: { stone, a: aimSlope(), b, dir: aimState.dir } };
+            gauge = { startedAt: performance.now(), shot: { stone, a, b, dir: aimState.dir } };
             document.getElementById('gauge-equation').innerHTML = `<span>${formatLinearEquation(gauge.shot.a, b)}</span>`;
             document.getElementById('moving-gauge').classList.toggle('d-none', reducedMotion.matches);
             document.getElementById('step-gauge').classList.toggle('d-none', !reducedMotion.matches);
@@ -2318,11 +2348,12 @@
             if (power) stopPowerGauge({ power });
         });
 
-        // PC 키보드: 스페이스바로 쏘고, 숫자 키로 b를 입력합니다
+        // PC 키보드: 스페이스바로 쏘고, 숫자 키로 고른 칸에 입력합니다. / 는 분모로 옮깁니다
         document.addEventListener('keydown', (e) => {
             if (!sectionGame.classList.contains('active-section') || document.querySelector('.modal.show') || e.ctrlKey || e.metaKey || e.altKey) return;
             if (currentPanel === 'gauge' && e.code === 'Space') { e.preventDefault(); if (!e.repeat) stopPowerGauge(); return; }
             if (currentPanel !== 'aim') return;
+            if (e.key === '/') { e.preventDefault(); editNumber(aimState.editing.name, 'denominator'); return; }
             const key = /^\d$/.test(e.key) ? e.key : { '-': '±', Backspace: '⌫' }[e.key];
             if (key) { e.preventDefault(); pressKey(key); }
         });
@@ -2630,7 +2661,6 @@
             PANELS.forEach(panel => document.getElementById(`panel-${panel}`).classList.toggle('d-none', panel !== name));
             if (!hasChanged) return;
             if (name === 'setup') { syncRoulette('roulette-x'); syncRoulette('roulette-y'); }
-            if (name === 'aim') { syncRoulette('roulette-slope-numerator'); syncRoulette('roulette-slope-denominator'); }
         }
 
         function renderPlayerBars() {
