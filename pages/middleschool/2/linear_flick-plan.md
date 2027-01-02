@@ -13,7 +13,7 @@
 | 대상 단원 | 중2 일차함수: 기울기와 y축 방향 평행이동을 배운 뒤 |
 | 배우지 않은 것 | x축 방향 평행이동, 한 점이나 두 점으로 식을 구하는 공식. **게임 안내와 힌트에 쓰지 않음** |
 | 인원 · 시간 | 1:1 자동 매칭, 한 판 약 6~8분 (돌 놓기 1분 + 차례 약 10번 × 30~40초로 계산한 값) |
-| 입장 | 방 코드 4자리만 입력 (학번·PIN 없음, 오목과 같은 유형 D) |
+| 입장 | 방을 만들 때 선택: **빠른 입장**(방 코드만) 또는 **학생 인증**(방 코드 + 학번 + PIN). 가위바위보와 같은 유형 C |
 | 승리 조건 | 상대 돌 4개를 모두 좌표평면 밖으로 밀어내기 |
 | 기기 | 휴대폰 세로 화면 우선, PC는 2열 배치 |
 
@@ -347,13 +347,24 @@ const rtdbMathFlicking = getDatabase(app, "https://mathflickinggame.asia-southea
 | RTDB `rtdbMathFlicking` | `rooms/{방}` | 방, 대기열, 참가자, 경기 |
 | RTDB `rtdbMathFlicking` | `room_index/{방}` | 교사용 방 목록 |
 | RTDB `rtdbMathFlicking` | `teacher_uids/{uid}` | 승인된 교사 목록 |
+| Firestore | `linear_flick_records/{방}` | 방 문서: 입장 방식(`roomMode`), 만든 교사, 학교 |
+| Firestore | `linear_flick_records/{방}/students/{닉}` | 학번, 게스트 여부. 학생 인증 방에만 있고 **교사만 읽음** |
+| Firestore | `linear_flick_records/{방}/guests/{닉}` | 공용 기기 학생의 승인 상태 |
 | Firestore | `linear_flick_records/{방}/nicknames/{닉}` | 닉네임 중복 방지용 빈 문서 |
 
 ```js
 const roomKit = rtdbRoom(db, {   // rooms · room_index는 기본 경로
-    linked: [{ fs: 'linear_flick_records', subs: ['nicknames'] }]
+    linked: [{ fs: 'linear_flick_records', subs: ['students', 'nicknames', 'guests'] }]
 });
 ```
+
+**학생 인증에서 지킬 것**
+
+- 학번은 Firestore `students`에만 둡니다. RTDB는 학생도 읽을 수 있습니다.
+- 방을 만들 때 Firestore 방 문서를 RTDB보다 먼저 저장합니다. 반대로 하면 방 문서 저장이 실패했을 때 인증 방이 빠른 입장 방으로 열립니다.
+- 방 문서를 읽다가 오류가 나면 입장을 막습니다. 빠른 입장으로 넘기면 학번 없이 들어갑니다.
+- 방 문서가 아예 없는 방(유형 D일 때 만든 방)은 빠른 입장으로 봅니다.
+- Firestore 규칙은 `..._records` 공통 규칙이 적용되고 RTDB 경로는 그대로이므로, 이 변경 때문에 새로 게시할 규칙은 없습니다.
 
 **새 데이터베이스라서 필요한 준비**
 
@@ -478,7 +489,10 @@ Firebase 콘솔 → Realtime Database → `mathflickinggame` → 규칙에 게�
 
 오목의 표에 `식 정확도`와 `힌트 단계` 열을 더합니다.
 
-`닉네임 | 상태 | 대전 현황 | 승 | 패 | 승률 | 식 정확도 | 힌트 단계 | 관리`
+`닉네임 | 학번 | 상태 | 대전 현황 | 승 | 패 | 승률 | 식 정확도 | 힌트 단계 | 관리`
+
+- 학번은 `[학번 표시]`를 켰을 때만 보입니다. 학번 제목을 누르면 학번순으로 정렬합니다.
+- 공용 기기로 들어온 학생이 있으면 표 위에 승인 · 거절 단추가 나옵니다.
 
 - 식 정확도 = 내 돌을 지난 식의 수 ÷ 제출한 식의 수. 예: `74% (14/19)`
 - 시간 초과는 넣지 않고, 경기가 끝날 때 더합니다. 승률이 낮아도 식을 잘 세우는 학생, 식 세우기를 어려워하는 학생을 알아볼 수 있습니다.
@@ -492,7 +506,7 @@ Firebase 콘솔 → Realtime Database → `mathflickinggame` → 규칙에 게�
 | `js/firebase-config.js`, `pages/admin/account_manager.html` | 새 데이터베이스 연결 (6-1) |
 | `js/navbar.js` | `중2 수학`에 `{ "name": "일차함수 알까기", "path": "pages/middleschool/2/linear_flick.html" }` 추가 |
 | `sitemap.xml` | 새 주소 추가 |
-| `assets/template/firebase/가이드북.md` | 활동별 현황표, 유형 D 목록, RTDB 표에 추가 |
+| `assets/template/firebase/가이드북.md` | 활동별 현황표, 유형 C 목록, RTDB 표에 추가 |
 | `assets/images/linear_flick/` | 게임 방법 안내 이미지 4장 |
 
 공용 모듈은 오목과 같은 버전을 불러옵니다: `room-auth.js?v=4.5`, `game-kit.js?v=4.8`, `dashboard-header.js?v=4.2`.
@@ -580,25 +594,32 @@ Firebase 콘솔 → Realtime Database → `mathflickinggame` → 규칙에 게�
 - [x] 360×640에서 판과 `[힘 정하기]`, `[쏘기!]`가 한 화면에 보임
 - [x] 강퇴, 몰수, 취소가 동작
 - [x] 학생 화면 F12 콘솔에 `permission_denied` 없음
+- [x] 입장 방식 선택, 학교명이 없는 계정은 인증 방을 만들 수 없음
+- [x] 학번 · PIN 첫 입장, 틀린 PIN 거부, 새로고침 뒤 확인만 하고 경기 복귀
+- [x] 공용 기기: 승인 · 거절, 이미 접속 중인 학번 차단, 기기에 이름과 학번이 남지 않음
+- [x] 대시보드 학번 표시 · 정렬, RTDB에 학번이 없음
+- [x] 방 삭제: RTDB, 학번, 이름표, 게스트 기록이 모두 지워짐. 유형 D일 때 만든 방도 입장 · 삭제됨
+
+학생 인증은 Firestore 에뮬레이터에 가이드북 8장의 권한표를 옮긴 **시험용 규칙**을 올려 확인했습니다. 게시된 규칙으로는 아직 확인하지 않았습니다.
 
 **남은 확인 (실제 환경)**
 
 - [ ] 6-1의 준비: 규칙 게시, App Check 확인, `[권한 동기화]`
 - [ ] 실제 휴대폰 2대로 한 판: 룰렛 터치, 게이지 속도(1.2초), 튕기는 느낌
 - [ ] 게이지가 움직이거나 돌이 굴러가는 중에 다른 탭에 다녀오기
-- [ ] 방 삭제, 닉네임 이름표(Firestore)
+- [ ] 학생 인증 방: 학번 · PIN 입장, 게스트 승인, 방 삭제
 - [ ] 수업에서 제한 시간 60초와 힌트 단계 기준이 알맞은지
 
 ---
 
 ## 9. 수업 뒤 조정할 수 있는 것
 
-학생 기록을 뺀 나머지는 `linear_flick.html`의 설정 상수에서 바꿉니다.
+학생 기록(방을 만들 때 선택)을 뺀 나머지는 `linear_flick.html`의 설정 상수에서 바꿉니다.
 
 | 항목 | 지금 기본값 | 다른 방법 |
 |---|---|---|
 | 틀린 식이 빗나가는 정도 | `b`가 1 틀리면 기울기 1/4 변화 | `AIM_DX`를 줄이면 더 많이 빗나감 |
 | 기울기 범위 | 분자·분모 5까지 | 3이나 7까지로 바꾸기 (7장의 비교 참고) |
-| 학생 기록 | 익명 (유형 D) | 학번 인증 (유형 C): 평가에 쓸 수 있지만 입장이 길어짐 |
+| 학생 기록 | 방마다 선택 | 빠른 입장은 바로 시작하지만 익명, 학생 인증은 평가에 쓸 수 있지만 입장이 길어짐 |
 | 제한 시간 | 60초 | 45초로 줄이거나 90초로 늘리기 |
 | 힌트 단계 기준 | 최근 5번 중 4번 맞으면 위로, 3번 틀리면 아래로 | 수업에서 너무 자주 바뀌면 숫자 조정 |

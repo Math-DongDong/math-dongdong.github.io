@@ -279,11 +279,10 @@
             // ★ RTDB 방 노드를 통째로 읽지 마세요. 전원의 전적이 학생에게 내려갑니다.
             getRoomData: async (code) => {
                 if (!(await room.exists(code, 'status'))) return null;
-                try {
-                    const snap = await getDoc(fsRoomDoc(code));
-                    if (snap.exists()) return snap.data();
-                } catch (e) { }
-                return { roomMode: 'quick' };
+                // ★ 여기서 난 오류를 빠른 입장으로 넘기지 마세요. 인증 방에 학번 없이 들어가게 됩니다.
+                //   그대로 두면 room-auth.js가 입장을 막고 다시 시도하라고 안내합니다. 방 문서가 없는 옛 방만 빠른 입장입니다.
+                const snap = await getDoc(fsRoomDoc(code));
+                return snap.exists() ? snap.data() : { roomMode: 'quick' };
             },
             studentsCollectionRef: studentsRef,
 
@@ -656,17 +655,28 @@
             const code = await room.newCode('status');
             if (!code) return await customAlert('오류', '방 코드를 만들지 못했습니다.');
 
-            // ① RTDB — 대전용. status는 학생도 읽습니다(방 존재 확인).
-            await room.createRoom(code, { status: 'playing' }, { memo });
-            // ② Firestore — 인증·닉네임 이름표·게스트 승인용. 모드가 여기 들어갑니다.
-            await setDoc(fsRoomDoc(code), {
-                roomCode: code, roomMode: mode, settings: { mode },
-                createdAt: fsTimestamp(),
-                createdBy: window.currentTeacherUid || '',
-                creatorName: window.currentTeacherName || '',
-                creatorSchool: teacherSchool,
-                memo
-            });
+            try {
+                // ① Firestore — 인증·닉네임 이름표·게스트 승인용. 모드가 여기 들어갑니다.
+                //   ★ 반드시 RTDB보다 먼저. 순서를 바꾸면 이 저장이 실패했을 때 인증 방이 빠른 입장 방으로 열립니다.
+                await setDoc(fsRoomDoc(code), {
+                    roomCode: code, roomMode: mode, settings: { mode },
+                    createdAt: fsTimestamp(),
+                    createdBy: window.currentTeacherUid || '',
+                    creatorName: window.currentTeacherName || '',
+                    creatorSchool: teacherSchool,
+                    memo
+                });
+                // ② RTDB — 대전용. status는 학생도 읽습니다(방 존재 확인).
+                try {
+                    await room.createRoom(code, { status: 'playing' }, { memo });
+                } catch (e) {
+                    await deleteDoc(fsRoomDoc(code)).catch(() => { });
+                    throw e;
+                }
+            } catch (e) {
+                console.error(e);
+                return await customAlert('오류', '방을 만들지 못했습니다. 잠시 후 다시 시도해주세요.');
+            }
 
             await customAlert('방 생성',
                 `방 코드: [ <b class="text-primary fs-3">${escapeHtml(code)}</b> ]` +

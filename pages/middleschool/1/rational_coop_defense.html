@@ -185,6 +185,8 @@
         .my-rates { background:#f1f7ec; border-radius:14px; padding:.5rem; }
         .my-rates-grid { display:grid; grid-template-columns:repeat(var(--columns), minmax(0, 1fr)); gap:.35rem .2rem; line-height:1.25; }
         .my-rates-grid b { font-size:1.15rem; }
+        .record-banner { background:#fff3c4; color:#7a4b00; border-radius:14px; padding:.6rem .5rem; animation:pop-in .5s ease-out; }
+        .record-banner b { display:block; font-size:1.7rem; line-height:1.25; }
 
         /* 가로 화면·PC: 왼쪽 전장, 오른쪽 문제와 키패드 */
         @media (orientation:landscape) and (max-height:600px), (min-width:992px) {
@@ -436,7 +438,7 @@
             ref, set, get, update, remove, onValue, serverTimestamp, runTransaction, onDisconnect
         } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-database.js";
         import {
-            collection, doc, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, serverTimestamp as fsTimestamp
+            collection, doc, getDoc, getDocs, query, where, setDoc, deleteDoc, onSnapshot, serverTimestamp as fsTimestamp
         } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
 
         // #region RULES — 화면·DB 와 무관한 게임 규칙 (여기만 떼어 시험할 수 있습니다)
@@ -489,7 +491,7 @@
             { name: '거듭제곱', short: '거듭제곱', point: 8 }, { name: '나눗셈과 역수', short: '나눗셈', point: 13 },
             { name: '곱셈·나눗셈 혼합', short: '곱·나 혼합', point: 16 }, { name: '사칙연산 종합', short: '사칙 종합', point: 20 }];
         const LEVEL_COUNT = LEVELS.length - 1;
-        // ── 총력전 출제 비율 ── 학생마다 최근 정답·오답으로 기본 ↔ 기초를 자동으로 오갑니다. 팀원과 비교되지 않도록 화면에는 표시하지 않습니다
+        // ── 총력전 출제 비율 ── 학생마다 최근 정답·오답으로 기본 ↔ 기초를 자동으로 오갑니다. 팀원과 비교되지 않도록 학생 화면에는 표시하지 않고, 교사 대시보드에만 나옵니다
         const MIX_GROUPS = { easy: [1, 2, 5, 6, 7], normal: [3, 8, 10], hard: [4, 9] };   // 쉬움 · 보통 · 어려움 (위 단계 번호)
         const BASIC_DECK = { easy: 7, normal: 2, hard: 1 };    // 기초: 10문제 가운데 몇 문제씩인지 (기본은 열 종류를 한 번씩 = 5 · 3 · 2)
         const MIX_DOWN = { of: 4, wrong: 2 };                  // 기본에서 최근 4문제 중 2문제 이상 막히면 기초로 (한 판에 10문제도 못 푸는 학생이 많아 빨리 내립니다)
@@ -1232,11 +1234,10 @@
             // 방 존재 확인은 RTDB의 status 한 칸, 모드 판정은 Firestore 방 문서
             getRoomData: async (code) => {
                 if (!(await room.exists(code, 'status'))) return null;
-                try {
-                    const snap = await getDoc(fsRoomDoc(code));
-                    if (snap.exists()) return snap.data();
-                } catch (e) { }
-                return { roomMode: 'quick' };
+                // ★ 여기서 난 오류를 빠른 입장으로 넘기지 마세요. 인증 방에 학번 없이 들어가게 됩니다.
+                //   그대로 두면 room-auth.js가 입장을 막고 다시 시도하라고 안내합니다. 방 문서가 없는 옛 방만 빠른 입장입니다.
+                const snap = await getDoc(fsRoomDoc(code));
+                return snap.exists() ? snap.data() : { roomMode: 'quick' };
             },
             studentsCollectionRef: studentsRef,
 
@@ -1393,7 +1394,10 @@
             } catch (e) { console.warn('내 기록 갱신 실패:', e); return false; }
         }
         async function beat() {
-            await changePlayer(p => { p.lastHeartbeat = serverNow(); p.status = document.hidden ? 'away' : 'online'; });
+            await changePlayer(p => {
+                p.lastHeartbeat = serverNow(); p.status = document.hidden ? 'away' : 'online';
+                if (team && isMixed(team.topicMode)) p.isBasic = mix.basic;      // 교사 대시보드의 [출제 단계] 열
+            });
             if (!isKicked && currentRoom && (isQueued || currentTeamId)) {
                 update(waitRef(), { alive: serverTimestamp(), visible: isQueued && !document.hidden }).catch(() => { });
             }
@@ -1965,7 +1969,7 @@
             else showNextHint();
             setTimeout(() => { isLocked = false; renderInput(); }, WRONG_LOCK_MS);
         }
-        // ── 총력전 출제 비율 ── 이 기기에만 저장해, 새로고침하거나 다음 판을 해도 이어집니다
+        // ── 총력전 출제 비율 ── 이 기기에 저장해, 새로고침하거나 다음 판을 해도 이어집니다. 단계(기초·기본)만 접속 신호에 실어 교사에게 보냅니다
         const mixKey = () => `defenseMix:${currentRoom}:${currentUser}`;
         function readMix() {
             try {
@@ -1978,8 +1982,10 @@
             if (!isMixed(team?.topicMode)) return;
             const wasBasic = mix.basic;
             mix = nextMix(mix, isGood);
-            if (mix.basic !== wasBasic) questionDeck = [];      // 바로 다음 문제부터 새 비율로
             try { localStorage.setItem(mixKey(), JSON.stringify(mix)); } catch (e) { }
+            if (mix.basic === wasBasic) return;
+            questionDeck = [];      // 바로 다음 문제부터 새 비율로
+            beat();                 // 바뀐 단계를 대시보드에 바로 알립니다
         }
 
         /** 손을 놓고 있는 학생에게 첫 힌트를 보여 줍니다. 총력전에서는 막힌 것으로도 세고, 기초로 내려가면 답을 쓰던 중이 아닐 때 바로 쉬운 문제로 바꿉니다 */
@@ -2186,7 +2192,7 @@
                         <div class="progress my-1" style="height:7px"><div class="progress-bar bg-success" style="width:${Math.min(100, i.count / goal * 100)}%"></div></div>
                         <div class="d-flex flex-wrap gap-1">${[2, 3].map(t => titleButton(`${i.id}_${t}`, c, `${i.need[t - 1]}${i.unit}`)).join('')}</div></div></div>`;
                 }).join('')}</div>${titleButton(`master_${roomSettings.topicMode}`, c, '모든 몬스터 은 칭호 달성')}`;
-            const html = `<p class="small text-muted">${guide}</p>${list}
+            const html = `${myLevelRates()}<p class="small text-muted">${guide}</p>${list}
                 ${c.titles.length ? '<p class="small text-muted mt-3 mb-0">칭호를 누르면 달 수 있어요. 팀이 만들어질 때와 결과 화면에서 친구들에게 보입니다.</p>' : ''}`;
             if ($('dexModalBody').renderedHtml !== html) $('dexModalBody').innerHTML = $('dexModalBody').renderedHtml = html;
         }
@@ -2217,7 +2223,7 @@
         }
 
         // ── 결과 ──
-        /** 이 방에서 지금까지 푼 레벨별 정답률 (본인 화면에만). 아직 풀지 않은 레벨은 - 입니다 */
+        /** 도감 창 맨 위: 이 방에서 지금까지 푼 레벨별 정답률 (본인 화면에만). 아직 풀지 않은 레벨은 - 입니다 */
         function myLevelRates() {
             const levels = levelsOf(roomSettings.topicMode), isMixedRoom = isMixed(roomSettings.topicMode);
             const cells = levels.map((level, i) => {
@@ -2226,6 +2232,50 @@
             }).join('');
             return `<div class="my-rates mb-3"><div class="small fw-bold mb-1">내 ${isMixedRoom ? '문제 종류별' : '레벨별'} 누적 정답률</div>
                 <div class="my-rates-grid" style="--columns:${levels.length > 6 ? 5 : levels.length > 4 ? 3 : 4}">${cells}</div></div>`;
+        }
+
+        // ── 최고 기록 순위 ── 학생마다 한 판 최고 획득포인트로 매기고, 내 위아래 몇 명만 보여 줍니다
+        const RANK_NEARBY = 2;
+        let recordCache = { code: '', records: new Map(), readUntil: 0 };
+        /** 이 방의 끝난 판들. 처음에만 모두 읽고, 그다음부터는 새로 생긴 판만 읽어 Firestore 읽기 수를 아낍니다 */
+        async function readRoomRecords(code) {
+            if (recordCache.code !== code) recordCache = { code, records: new Map(), readUntil: 0 };
+            const cache = recordCache, all = recordsRef(code);
+            const snap = await getDocs(cache.readUntil ? query(all, where('playedAt', '>', new Date(cache.readUntil - 10000))) : all);
+            if (snap.metadata.fromCache) throw new Error('서버에 연결되지 않았습니다');      // 끊긴 상태의 빈 결과를 1위로 보여 주지 않습니다
+            snap.forEach(d => {
+                const record = d.data();
+                cache.records.set(d.id, record);
+                cache.readUntil = Math.max(cache.readUntil, record.playedAt?.toMillis?.() || 0);
+            });
+            return cache.records;
+        }
+        /** teamRows: 방금 끝난 판의 [닉네임, 포인트]. 팀원의 기록이 아직 올라오지 않았어도 순위에 넣습니다 */
+        async function loadRanking(played, teamRows) {
+            const unsentGames = Object.entries(savedRecord?.games || {}).filter(([id]) => id !== played.id);
+            const bests = new Map(), raise = (nick, points) => bests.set(nick, Math.max(bests.get(nick) || 0, safeNumber(points)));
+            (await readRoomRecords(currentRoom)).forEach(rec => { if (rec.teamId !== played.id) raise(String(rec.nickname || ''), rec.score); });
+            unsentGames.forEach(([, game]) => raise(currentUser, game.pt));
+            const before = bests.get(currentUser) || 0;
+            teamRows.forEach(([nick, points]) => raise(nick, nick === currentUser ? played.pt : points));
+            const list = [...bests].filter(([nick, points]) => nick && points > 0).sort((a, b) => b[1] - a[1] || (b[0] === currentUser) - (a[0] === currentUser));
+            return { before, now: played.pt, list };
+        }
+        function rankingHtml({ before, now, list }) {
+            const myIndex = list.findIndex(([nick]) => nick === currentUser);
+            if (myIndex < 0) return '<p class="small fw-bold text-muted mb-0">문제를 맞혀 포인트를 모으면 순위가 나와요.</p>';
+            const best = list[myIndex][1], rankOf = (points) => list.filter(row => row[1] > points).length + 1;
+            const record = now > before
+                ? `<div class="record-banner mb-2"><b>🎉 ${before ? '신기록' : '첫 기록'} ${now}P!</b>${before ? `<span class="fw-bold">전 기록보다 +${now - before}P</span>` : ''}</div>`
+                : `<div class="fw-bold mb-1">🏆 내 최고 기록 ${best}P <span class="small text-muted">· ${now === best ? '이번 판도 같은 점수!' : `이번 판 ${now}P`}</span></div>`;
+            const above = list.filter(row => row[1] > best).pop();       // 나보다 높은 사람 중 가장 가까운 사람
+            const goal = above ? `바로 위까지 <b class="text-success">${above[1] - best}P</b>` : list.length > 1 ? '지금 1등이에요!' : '이 방의 첫 기록이에요!';
+            const rows = list.slice(Math.max(0, myIndex - RANK_NEARBY), myIndex + RANK_NEARBY + 1).map(([nick, points]) => {
+                const isMe = nick === currentUser;
+                return `<tr class="${isMe ? 'table-success fw-bold' : ''}"><td>${rankOf(points)}</td><td class="text-start">${isMe ? '나' : escapeHtml(nick)}</td><td class="text-end">${points}P</td></tr>`;
+            }).join('');
+            return `${record}<div class="mb-1"><b>${rankOf(best)}위</b> / ${list.length}명 · ${goal}</div>
+                <table class="table table-sm align-middle mb-0"><thead><tr class="small text-muted"><th scope="col">순위</th><th scope="col" class="text-start">닉네임</th><th scope="col" class="text-end">최고 포인트</th></tr></thead><tbody>${rows}</tbody></table>`;
         }
 
         const FINALE_MS = 4500, RESULT_LOCK_MS = 1000;      // 승패 연출 시간, 결과 카드가 뜬 뒤 버튼을 잠그는 시간
@@ -2278,11 +2328,15 @@
             const reason = { boss: '마왕을 물리쳤어요!', overrun: `몬스터가 ${FIELD_LIMIT}마리 쌓였어요.`, time: '시간 안에 마왕을 잡지 못했어요.' }[team.reason] || '';
             const rows = team.order.map(n => [n, safeNumber(team.earned[n])]).sort((a, b) => b[1] - a[1]);
             const total = Math.max(1, rows.reduce((sum, [, v]) => sum + v, 0));
+            const ranking = loadRanking(played, rows).then(rankingHtml).catch((e) => {        // 승패 연출이 나오는 동안 미리 읽습니다
+                console.warn('순위를 불러오지 못했습니다:', e);
+                return '<p class="small text-muted mb-0">순위를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.</p>';
+            });
             playFinale(isWin, reason);
-            finaleTimer = setTimeout(() => showResultCard({ isWin, reason, wave, playMs, rows, total, played }), FINALE_MS);
+            finaleTimer = setTimeout(() => showResultCard({ isWin, reason, wave, playMs, rows, total, played, ranking }), FINALE_MS);
         }
 
-        function showResultCard({ isWin, reason, wave, playMs, rows, total, played }) {
+        function showResultCard({ isWin, reason, wave, playMs, rows, total, played, ranking }) {
             const tries = played.o + played.x;
             const cover = $('game-cover');
             cover.classList.remove('playing');
@@ -2290,7 +2344,7 @@
                 <img src="${ASSETS}/${isWin ? 'heroes/legend_absolute_guardian' : 'monsters/w10_demon_king'}.svg" width="96" height="96" alt="">
                 <h2 class="fw-bold mb-1 ${isWin ? 'text-success' : ''}">${isWin ? '승리!' : '패배…'}</h2>
                 <p class="mb-0">${reason} (Wave ${wave}/${waveCount(team)} · ${timeText(playMs)})</p></div>
-                ${myLevelRates()}
+                <div id="result-rank" class="mb-3"><p class="small text-muted mb-0">순위를 불러오는 중…</p></div>
                 <div class="text-start d-grid gap-2 mb-3">${rows.map(([n, v]) => `
                     <div><div class="d-flex justify-content-between fw-bold small"><span>${titleName(team.titles[n]) ? `<span class="text-secondary">「${titleName(team.titles[n])}」</span> ` : ''}${escapeHtml(n)}${n === currentUser ? ' (나)' : ''}</span><span>${v}P</span></div>
                     <div class="progress" style="height:10px"><div class="progress-bar" style="width:${v / total * 100}%;background:${ownerColor(n)}"></div></div></div>`).join('')}</div>
@@ -2299,6 +2353,8 @@
                 <div class="result-actions"><button type="button" class="btn btn-outline-success btn-lg fw-bold text-nowrap" id="btn-result-dex">📖 도감</button>
                 <button type="button" class="btn btn-success btn-lg fw-bold flex-grow-1" id="btn-next-team">새 팀 찾기</button></div></div>`;
             cover.scrollTop = 0;
+            const rankBox = $('result-rank');
+            ranking.then(html => { rankBox.innerHTML = html; });
             $('btn-result-dex').onclick = openDex;
             renderResultDex();
             // 키패드를 두드리던 손가락에 바로 눌리지 않게 잠깐 잠급니다
@@ -2368,12 +2424,18 @@
             try {
                 const code = await room.newCode('status');
                 if (!code) return await customAlert('오류', '방 코드를 만들지 못했습니다.');
-                await room.createRoom(code, { status: 'playing', settings }, { memo });
+                // ★ Firestore 방 문서를 RTDB보다 먼저 저장합니다. 순서를 바꾸면 이 저장이 실패했을 때 인증 방이 빠른 입장 방으로 열립니다.
                 await setDoc(fsRoomDoc(code), {
                     roomCode: code, roomMode: mode, settings: { mode }, createdAt: fsTimestamp(),
                     createdBy: window.currentTeacherUid || '', creatorName: window.currentTeacherName || '',
                     creatorSchool: teacherSchool, memo
                 });
+                try {
+                    await room.createRoom(code, { status: 'playing', settings }, { memo });
+                } catch (e) {
+                    await deleteDoc(fsRoomDoc(code)).catch(() => { });
+                    throw e;
+                }
                 await customAlert('방 생성',
                     `방 코드: [ <b class="text-primary fs-3">${escapeHtml(code)}</b> ]` +
                     (memo ? `<br>메모: <strong>${escapeHtml(memo)}</strong>` : '') +
@@ -2464,6 +2526,11 @@
         const levelLabel = (level) => `${isMixed(adminSettings.topicMode) ? '' : `Lv.${roomLevels().indexOf(level) + 1} `}${LEVELS[level].short}`;
         /** 레벨이 있는 방에서만 쓰는 칸 (총력전은 성취수준과 레벨이 없습니다) */
         const levelOnly = (...items) => isMixed(adminSettings.topicMode) ? [] : items;
+        /** 총력전에서만 쓰는 칸 */
+        const mixedOnly = (...items) => isMixed(adminSettings.topicMode) ? items : [];
+        /** 총력전 출제 단계. 아직 시작하지 않은 학생은 - */
+        const stageText = (p) => typeof p.isBasic === 'boolean' ? (p.isBasic ? '기초' : '기본') : '-';
+        const stageCell = (p) => stageText(p) === '-' ? '-' : `<span class="badge fs-6 ${p.isBasic ? 'text-bg-warning' : 'text-bg-primary'}">${stageText(p)}</span>`;
         const levelCount = (p, level) => {
             const row = p?.levels?.[`L${level}`] || {};
             return { ok: safeNumber(row.o), total: safeNumber(row.o) + safeNumber(row.x) };
@@ -2556,6 +2623,7 @@
                     escapeHtml(sidByNick[s.nick] || '-'),
                     wave ? `<span class="badge fs-6 ${wave.tone}">${wave.text}</span>` : '-',
                     ...levelOnly(s.total ? `<span class="badge fs-6 ${grade.badge}">${grade.label}</span>` : '-'),
+                    ...mixedOnly(stageCell(s.p)),
                     s.best ? `${s.best.toLocaleString()}P` : '-',
                     ...levelOnly(s.total ? `<span class="badge bg-success">Lv.${s.top}</span>` : '-'),
                     ...roomLevels().map(level => levelCell(levelCount(s.p, level))),
@@ -2570,7 +2638,7 @@
 
         /** 바뀐 칸만 고칩니다. 표를 통째로 다시 그리면 누르는 순간 [강퇴] 버튼이 사라져 눌리지 않습니다. */
         /** [열 이름, 칸 모양]. 레벨 열은 방의 출제 범위만큼 생깁니다 */
-        const playerColumns = () => [['닉네임', 'fw-bold'], ['학번', 'col-studentid fw-bold text-secondary'], ['웨이브', ''], ...levelOnly(['종합 성취수준', '']), ['최고 획득포인트', 'fw-bold text-success'], ...levelOnly(['레벨', '']),
+        const playerColumns = () => [['닉네임', 'fw-bold'], ['학번', 'col-studentid fw-bold text-secondary'], ['웨이브', ''], ...levelOnly(['종합 성취수준', '']), ...mixedOnly(['출제 단계', '']), ['최고 획득포인트', 'fw-bold text-success'], ...levelOnly(['레벨', '']),
             ...roomLevels().map(level => [levelLabel(level).replace(' ', '<br>'), '']), ['평균 풀이 시간', ''], ['플레이', ''], ['관리', '']];
         /** 아직 한 문제도 풀지 않은 레벨은 0%가 아니라 - 입니다 */
         const levelCell = ({ ok, total }) => total ? `<b>${percentText(ok, total)}</b>` : '<span class="text-muted">-</span>';
@@ -2659,7 +2727,7 @@
             const secondsOf = (sec) => ({ '평균 풀이 시간(초)': sec === null ? '-' : Number(sec.toFixed(1)) });
             const rows = list.map(s => ({
                 ...whoIs(s), '웨이브': waveStatus(s.id, s.p, now)?.text || '-', ...(hasLevels && { '종합 성취수준': s.total ? achievementOf(s).label : '-' }),
-                '최고 획득포인트': s.best || '-', ...(hasLevels && { '레벨': s.total ? `Lv.${s.top}` : '-' }), ...ratesOf(roomLevels().map(level => levelCount(s.p, level))),
+                ...(!hasLevels && { '출제 단계': stageText(s.p) }), '최고 획득포인트': s.best || '-', ...(hasLevels && { '레벨': s.total ? `Lv.${s.top}` : '-' }), ...ratesOf(roomLevels().map(level => levelCount(s.p, level))),
                 ...secondsOf(averageSeconds(s.p)), '플레이': textOf(playStatusCell(s.p, s.p.plays, now))
             }));
             const logs = list.flatMap(s => gameLogsOf(s).map(g => ({

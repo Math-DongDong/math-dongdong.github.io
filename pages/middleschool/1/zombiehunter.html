@@ -390,6 +390,11 @@
                 min-height: 20px !important;
             }
         }
+
+        /* 신기록 축하 (순위표 바로 위) */
+        .record-banner { background: #fff3c4; color: #7a4b00; border-radius: 14px; padding: .6rem .5rem; animation: recordPop .5s ease-out; }
+        .record-banner b { display: block; font-size: 1.7rem; line-height: 1.25; }
+        @keyframes recordPop { from { transform: scale(.2); opacity: 0; } 65% { transform: scale(1.12); opacity: 1; } }
     </style>
 </head>
 
@@ -529,6 +534,9 @@
                 </div>
                 <div id="save-status" class="text-success fw-bold small mb-3">✅ 기록이 저장되었습니다!</div>
 
+                <div class="record-banner mb-3 d-none" id="recordBanner" role="status">
+                    <b id="recordBannerTitle"></b><span class="fw-bold" id="recordBannerText"></span>
+                </div>
                 <div class="bg-light border rounded-4 p-3 mb-4 text-start">
                     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
                         <h6 class="fw-bold mb-0">📊 내 순위와 주변 실력</h6>
@@ -539,10 +547,9 @@
                         <table class="table table-sm table-borderless align-middle mb-0" style="font-size: 0.9rem;">
                             <thead>
                                 <tr class="text-muted small">
-                                    <th class="text-center" style="width: 15%;">순위</th>
-                                    <th style="width: 45%;">닉네임</th>
-                                    <th class="text-center" style="width: 20%;">점수</th>
-                                    <th class="text-center" style="width: 20%;">상위%</th>
+                                    <th class="text-center" style="width: 20%;">순위</th>
+                                    <th style="width: 50%;">닉네임</th>
+                                    <th class="text-center" style="width: 30%;">최고 점수</th>
                                 </tr>
                             </thead>
                             <tbody id="rankNearbyTable"></tbody>
@@ -1224,9 +1231,16 @@
             const finalTime = currentTotalShots > 0 ? (Math.round((Date.now() - gameStartTime) / 1000) / currentTotalShots).toFixed(1) : 0;
             document.getElementById('finalTime').innerText = `${finalTime}초`;
 
+            document.getElementById('recordBanner').classList.add('d-none');      // 지난 판의 순위를 지웁니다
+            document.getElementById('myRankBadge').innerText = '-위';
+            document.getElementById('rankSummaryText').innerText = '순위를 계산 중입니다.';
+            document.getElementById('rankNearbyTable').innerHTML = '';
+
             const saveStatus = document.getElementById('save-status');
             const playTimeSec = Math.floor((Date.now() - gameStartTime) / 1000);
             const hasCompletedConcepts = isClear || Boolean(checkpointRecordRef);
+            const thisGame = { ids: checkpointRecordRef ? [checkpointRecordRef.id] : [], record: { nickname: myName, score, totalShots: currentTotalShots, hitShots: currentHitShots, playTimeSec } };   // 순위에서 지난 판들과 구별합니다
+            const addRecord = async (record) => { thisGame.ids.push((await addDoc(recordsCollectionRef(currentRoomCode), record)).id); };
 
             try {
                 const finalRecord = {
@@ -1240,9 +1254,9 @@
                 if (checkpointRecordRef) {
                     // 이어하기로 복원한 판은 중간 기록 저장이 끝나기 전에 튕겼을 수 있습니다 → 고칠 문서가 없으면 새로 씁니다
                     await updateDoc(checkpointRecordRef, finalRecord)
-                        .catch(() => addDoc(recordsCollectionRef(currentRoomCode), finalRecord));
+                        .catch(() => addRecord(finalRecord));
                 } else {
-                    await addDoc(recordsCollectionRef(currentRoomCode), finalRecord);
+                    await addRecord(finalRecord);
                 }
 
                 // 학번·학교는 여기(students)에만 둡니다. 대시보드가 닉네임으로 이어 붙입니다.
@@ -1266,63 +1280,64 @@
 
             // 같은 방 안에서 내 위치 ±2명
             try {
-                const snap = await getDocs(recordsCollectionRef(currentRoomCode));
-                let playerMap = {};
-                snap.forEach(d => {
-                    const r = d.data();
-                    const nick = String(r.nickname || '');
-                    if (!nick) return;
-                    const rScore = safeNumber(r.score);
-                    const shots = safeNumber(r.totalShots);
-                    const acc = shots > 0 ? Math.round((safeNumber(r.hitShots) / shots) * 100) : 0;
-                    const time = shots > 0 ? Number((safeNumber(r.playTimeSec) / shots).toFixed(1)) : 9999;
-                    const curr = playerMap[nick];
-                    if (!curr || rScore > curr.score || (rScore === curr.score && acc > curr.acc) ||
-                        (rScore === curr.score && acc === curr.acc && time < curr.time)) {
-                        playerMap[nick] = { nickname: nick, score: rScore, acc, time };
-                    }
-                });
-
-                let allRecords = Object.values(playerMap);
-                allRecords.sort((a, b) => {
-                    if (b.score !== a.score) return b.score - a.score;
-                    if (b.acc !== a.acc) return b.acc - a.acc;
-                    return a.time - b.time;
-                });
-
-                const myIndex = allRecords.findIndex(item => item.nickname === myName);
-                const safeIndex = myIndex >= 0 ? myIndex : allRecords.length;
-                const start = Math.max(0, safeIndex - 2);
-                const end = Math.min(allRecords.length, safeIndex + 3);
-                const nearby = allRecords.slice(start, end);
-
-                const myRank = safeIndex + 1;
-                const totalPlayers = allRecords.length;
-                const percentile = totalPlayers > 0 ? Math.max(0, Math.min(100, Math.round(((totalPlayers - myRank + 1) / totalPlayers) * 100))) : 0;
-                document.getElementById('myRankBadge').innerText = `${myRank}위 / ${totalPlayers}명`;
-                document.getElementById('rankSummaryText').innerText =
-                    `${myName}님은 이 방 ${totalPlayers}명 중 상위 ${percentile}%에 해당합니다.` +
-                    (safeIndex > 0
-                        ? ` 바로 위에는 ${allRecords[safeIndex - 1].nickname}님이 ${allRecords[safeIndex - 1].score}점으로 앞서 있습니다.`
-                        : ' 현재 1위로 앞선 사람이 없습니다!');
-
-                const rows = nearby.map((item, idx) => {
-                    const rankNumber = start + idx + 1;
-                    const isMe = item.nickname === myName;
-                    const percentText = totalPlayers > 0 ? `${Math.max(0, Math.min(100, Math.round(((totalPlayers - rankNumber + 1) / totalPlayers) * 100)))}%` : '-';
-                    return `
-                        <tr class="${isMe ? 'table-primary fw-bold' : ''}">
-                            <td class="text-center">${rankNumber}</td>
-                            <td>${escapeHtml(item.nickname)}</td>
-                            <td class="text-center">${safeNumber(item.score)}점</td>
-                            <td class="text-center">${percentText}</td>
-                        </tr>
-                    `;
-                }).join('');
-                document.getElementById('rankNearbyTable').innerHTML = rows;
+                const bests = new Map();      // 닉네임 → 가장 좋은 판
+                const isBetter = (a, b) => (a.score - b.score || a.acc - b.acc || b.time - a.time) > 0;
+                const addGame = (r) => {
+                    const nickname = String(r.nickname || ''), shots = safeNumber(r.totalShots);
+                    if (!nickname) return;
+                    const game = {
+                        nickname, score: safeNumber(r.score),
+                        acc: shots > 0 ? Math.round((safeNumber(r.hitShots) / shots) * 100) : 0,
+                        time: shots > 0 ? Number((safeNumber(r.playTimeSec) / shots).toFixed(1)) : 9999
+                    };
+                    if (!bests.has(nickname) || isBetter(game, bests.get(nickname))) bests.set(nickname, game);
+                };
+                (await readRoomRecords(currentRoomCode)).forEach((r, id) => { if (!thisGame.ids.includes(id)) addGame(r); });
+                const before = bests.get(myName)?.score || 0;      // 이번 판을 넣기 전의 내 최고 점수
+                addGame(thisGame.record);
+                renderRanking([...bests.values()].sort((a, b) => isBetter(a, b) ? -1 : isBetter(b, a) ? 1 : 0), before, thisGame.record.score);
             } catch (e) {
                 console.error('주변 순위 로드 오류:', e);
+                document.getElementById('rankSummaryText').innerText = '순위를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.';
             }
+        }
+
+        // 방 기록은 한 번 읽은 것을 기억해 둡니다
+        let recordCache = { code: '', records: new Map(), readUntil: 0 };
+        /** 이 방의 끝난 판들. 처음에만 모두 읽고, 그다음부터는 새로 생긴 판만 읽어 Firestore 읽기 수를 아낍니다 */
+        async function readRoomRecords(code) {
+            if (recordCache.code !== code) recordCache = { code, records: new Map(), readUntil: 0 };
+            const cache = recordCache, all = recordsCollectionRef(code);
+            const snap = await getDocs(cache.readUntil ? query(all, where('playedAt', '>', new Date(cache.readUntil - 10000))) : all);
+            if (snap.metadata.fromCache) throw new Error('서버에 연결되지 않았습니다');      // 끊긴 상태의 빈 결과를 1위로 보여 주지 않습니다
+            snap.forEach(d => {
+                const record = d.data();
+                cache.records.set(d.id, record);
+                cache.readUntil = Math.max(cache.readUntil, record.playedAt?.toMillis?.() || 0);
+            });
+            return cache.records;
+        }
+
+        /** 신기록 축하 → 내 순위와 다음 목표 → 내 위아래 2명. before: 이번 판 전의 내 최고 점수(없으면 0) */
+        function renderRanking(ranking, before, now) {
+            const myIndex = ranking.findIndex(item => item.nickname === myName), best = ranking[myIndex].score;
+            const isNewRecord = now > before;
+            document.getElementById('recordBanner').classList.toggle('d-none', !isNewRecord);
+            document.getElementById('recordBannerTitle').innerText = `🎉 ${before ? '신기록' : '첫 기록'} ${now}점!`;
+            document.getElementById('recordBannerText').innerText = before ? `전 기록보다 +${now - before}점` : '';
+
+            const above = ranking[myIndex - 1];
+            const goal = above ? (above.score > best ? `바로 위까지 ${above.score - best}점 남았어요!` : '바로 위와 동점이에요. 조금만 더 얻으면 앞서요!')
+                : ranking.length > 1 ? '지금 1등이에요!' : '이 방의 첫 기록이에요!';
+            document.getElementById('myRankBadge').innerText = `${myIndex + 1}위 / ${ranking.length}명`;
+            document.getElementById('rankSummaryText').innerText = (isNewRecord ? '' : `내 최고 기록 ${best}점 · `) + goal;
+            const start = Math.max(0, myIndex - 2);
+            document.getElementById('rankNearbyTable').innerHTML = ranking.slice(start, myIndex + 3).map((item, i) => `
+                <tr class="${item.nickname === myName ? 'table-primary fw-bold' : ''}">
+                    <td class="text-center">${start + i + 1}</td>
+                    <td>${escapeHtml(item.nickname)}</td>
+                    <td class="text-center">${item.score}점</td>
+                </tr>`).join('');
         }
 
         document.getElementById('restartBtn').addEventListener('click', () => {
