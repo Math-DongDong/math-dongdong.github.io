@@ -2272,7 +2272,7 @@
             const goal = above ? `바로 위까지 <b class="text-success">${above[1] - best}P</b>` : list.length > 1 ? '지금 1등이에요!' : '이 방의 첫 기록이에요!';
             const rows = list.slice(Math.max(0, myIndex - RANK_NEARBY), myIndex + RANK_NEARBY + 1).map(([nick, points]) => {
                 const isMe = nick === currentUser;
-                return `<tr class="${isMe ? 'table-success fw-bold' : ''}"><td>${rankOf(points)}</td><td class="text-start">${isMe ? '나' : escapeHtml(nick)}</td><td class="text-end">${points}P</td></tr>`;
+                return `<tr class="${isMe ? 'table-success fw-bold' : ''}"><td>${rankOf(points)}</td><td class="text-start">${escapeHtml(nick)}</td><td class="text-end">${points}P</td></tr>`;
             }).join('');
             return `${record}<div class="mb-1"><b>${rankOf(best)}위</b> / ${list.length}명 · ${goal}</div>
                 <table class="table table-sm align-middle mb-0"><thead><tr class="small text-muted"><th scope="col">순위</th><th scope="col" class="text-start">닉네임</th><th scope="col" class="text-end">최고 포인트</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -2453,7 +2453,7 @@
 
         $('btn-reset-pin')?.addEventListener('click', () => showPinResetModal());
         bindStudentIdToggle($('toggleStudentId'), [$('admin-players-table')]);
-        // 학번순 정렬 — 학번 제목을 누르면 점수순 ↔ 학번순 (👑는 점수 기준 그대로, 엑셀 요약표는 화면 순서)
+        // 학번순 정렬 — 학번 제목을 누르면 점수순 ↔ 학번순 (순위는 점수 기준 그대로, 엑셀 요약표는 화면 순서)
         const studentIdSort = bindStudentIdSort($('toggleStudentId'), $('admin-players-table'), () => renderAdmin());
         bindDeleteRoomButton($('btn-delete-room'), {
             getCode: () => $('admin-room-select')?.value,
@@ -2528,9 +2528,9 @@
         const levelOnly = (...items) => isMixed(adminSettings.topicMode) ? [] : items;
         /** 총력전에서만 쓰는 칸 */
         const mixedOnly = (...items) => isMixed(adminSettings.topicMode) ? items : [];
-        /** 총력전 출제 단계. 아직 시작하지 않은 학생은 - */
-        const stageText = (p) => typeof p.isBasic === 'boolean' ? (p.isBasic ? '기초' : '기본') : '-';
-        const stageCell = (p) => stageText(p) === '-' ? '-' : `<span class="badge fs-6 ${p.isBasic ? 'text-bg-warning' : 'text-bg-primary'}">${stageText(p)}</span>`;
+        /** 총력전 출제 단계. 아직 시작하지 않았거나 나간 학생(wave: waveStatus()가 null)은 웨이브처럼 - */
+        const stageText = (p, wave) => wave && typeof p.isBasic === 'boolean' ? (p.isBasic ? '기초' : '기본') : '-';
+        const stageCell = (p, wave) => stageText(p, wave) === '-' ? '-' : `<span class="badge fs-6 ${p.isBasic ? 'text-bg-warning' : 'text-bg-primary'}">${stageText(p, wave)}</span>`;
         const levelCount = (p, level) => {
             const row = p?.levels?.[`L${level}`] || {};
             return { ok: safeNumber(row.o), total: safeNumber(row.o) + safeNumber(row.x) };
@@ -2592,6 +2592,9 @@
                 return b.points - a.points || safeNumber(a.p.joinedAt) - safeNumber(b.p.joinedAt);
             });
 
+        /** 최고 획득포인트 순위 (학생 결과 화면과 같음): 점수가 같으면 같은 순위, 아직 점수가 없으면 null */
+        const boardRankOf = (s, list) => s.best ? list.filter(other => other.best > s.best).length + 1 : null;
+
         function renderAdmin() {
             if (!adminRoom) return;
             const now = serverNow(), list = adminPlayerList(), sidByNick = buildSidMap(adminStudents);
@@ -2616,14 +2619,15 @@
             }).join('');
 
             // 참가자 표
-            const playerRows = list.map((s, i) => {
-                const online = presenceStatus(s.p, now).key === 'online', grade = achievementOf(s), wave = waveStatus(s.id, s.p, now);
+            const playerRows = list.map(s => {
+                const online = presenceStatus(s.p, now).key === 'online', grade = achievementOf(s), wave = waveStatus(s.id, s.p, now), rank = boardRankOf(s, list);
                 return { id: s.id, sid: sidByNick[s.nick], cells: [
-                    `${i === 0 && s.points ? '👑 ' : ''}${escapeHtml(s.nick)}`,
+                    `${['🥇', '🥈', '🥉'][rank - 1] || rank || '-'}`,
+                    escapeHtml(s.nick),
                     escapeHtml(sidByNick[s.nick] || '-'),
                     wave ? `<span class="badge fs-6 ${wave.tone}">${wave.text}</span>` : '-',
                     ...levelOnly(s.total ? `<span class="badge fs-6 ${grade.badge}">${grade.label}</span>` : '-'),
-                    ...mixedOnly(stageCell(s.p)),
+                    ...mixedOnly(stageCell(s.p, wave)),
                     s.best ? `${s.best.toLocaleString()}P` : '-',
                     ...levelOnly(s.total ? `<span class="badge bg-success">Lv.${s.top}</span>` : '-'),
                     ...roomLevels().map(level => levelCell(levelCount(s.p, level))),
@@ -2638,7 +2642,7 @@
 
         /** 바뀐 칸만 고칩니다. 표를 통째로 다시 그리면 누르는 순간 [강퇴] 버튼이 사라져 눌리지 않습니다. */
         /** [열 이름, 칸 모양]. 레벨 열은 방의 출제 범위만큼 생깁니다 */
-        const playerColumns = () => [['닉네임', 'fw-bold'], ['학번', 'col-studentid fw-bold text-secondary'], ['웨이브', ''], ...levelOnly(['종합 성취수준', '']), ...mixedOnly(['출제 단계', '']), ['최고 획득포인트', 'fw-bold text-success'], ...levelOnly(['레벨', '']),
+        const playerColumns = () => [['순위', 'fw-bold'], ['닉네임', 'fw-bold'], ['학번', 'col-studentid fw-bold text-secondary'], ['웨이브', ''], ...levelOnly(['종합 성취수준', '']), ...mixedOnly(['출제 단계', '']), ['최고 획득포인트', 'fw-bold text-success'], ...levelOnly(['레벨', '']),
             ...roomLevels().map(level => [levelLabel(level).replace(' ', '<br>'), '']), ['평균 풀이 시간', ''], ['플레이', ''], ['관리', '']];
         /** 아직 한 문제도 풀지 않은 레벨은 0%가 아니라 - 입니다 */
         const levelCell = ({ ok, total }) => total ? `<b>${percentText(ok, total)}</b>` : '<span class="text-muted">-</span>';
@@ -2725,9 +2729,9 @@
             const whoIs = (s) => ({ '닉네임': safeText(s.nick), ...(hasStudentId && { '학번': sidByNick[s.nick] ? safeText(sidByNick[s.nick]) : '-' }) });
             const ratesOf = (counts) => Object.fromEntries(roomLevels().map((level, i) => [`${levelLabel(level)} 정답률(%)`, percent(counts[i].ok, counts[i].total) ?? '-']));
             const secondsOf = (sec) => ({ '평균 풀이 시간(초)': sec === null ? '-' : Number(sec.toFixed(1)) });
-            const rows = list.map(s => ({
-                ...whoIs(s), '웨이브': waveStatus(s.id, s.p, now)?.text || '-', ...(hasLevels && { '종합 성취수준': s.total ? achievementOf(s).label : '-' }),
-                ...(!hasLevels && { '출제 단계': stageText(s.p) }), '최고 획득포인트': s.best || '-', ...(hasLevels && { '레벨': s.total ? `Lv.${s.top}` : '-' }), ...ratesOf(roomLevels().map(level => levelCount(s.p, level))),
+            const rows = list.map(s => ({ ...s, wave: waveStatus(s.id, s.p, now) })).map(s => ({
+                '순위': boardRankOf(s, list) ?? '-', ...whoIs(s), '웨이브': s.wave?.text || '-', ...(hasLevels && { '종합 성취수준': s.total ? achievementOf(s).label : '-' }),
+                ...(!hasLevels && { '출제 단계': stageText(s.p, s.wave) }), '최고 획득포인트': s.best || '-', ...(hasLevels && { '레벨': s.total ? `Lv.${s.top}` : '-' }), ...ratesOf(roomLevels().map(level => levelCount(s.p, level))),
                 ...secondsOf(averageSeconds(s.p)), '플레이': textOf(playStatusCell(s.p, s.p.plays, now))
             }));
             const logs = list.flatMap(s => gameLogsOf(s).map(g => ({
